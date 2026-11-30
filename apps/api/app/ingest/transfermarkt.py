@@ -365,6 +365,16 @@ def load_transfermarkt(session: Session, snap_dir: Path) -> dict[str, Any]:
                 "ingested_at": now,
             }
         )
+    # Contracts from the live API's profiles are newer: never overwritten from here.
+    live_contracts = set(
+        session.scalars(
+            select(PlayerContract.player_id)
+            .join(SourceSnapshot, SourceSnapshot.id == PlayerContract.snapshot_id)
+            .where(PlayerContract.source == SOURCE, SourceSnapshot.dataset == LIVE_DATASET)
+        )
+    )
+    kept_live_contracts = sum(1 for c in contracts if c["player_id"] in live_contracts)
+    contracts = [c for c in contracts if c["player_id"] not in live_contracts]
     contracts_written = (
         upsert_changed(
             session,
@@ -407,6 +417,7 @@ def load_transfermarkt(session: Session, snap_dir: Path) -> dict[str, Any]:
         "linked_without_valuations": len(set(links) - valued),
         "contracts_for_our_players": len(contracts),
         "contracts_written": contracts_written,
+        "contracts_kept_from_live_api": kept_live_contracts,
         "linked_without_contract_date": len(no_contract),
         "tm_pl_players_not_ours": len(pl_latest - set(links.values())),
     }

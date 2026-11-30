@@ -83,6 +83,7 @@ def test_load_links_players_and_reports_everything_not_loaded(session_factory, o
         "linked_without_valuations": 0,
         "contracts_for_our_players": 1,
         "contracts_written": 1,
+        "contracts_kept_from_live_api": 0,
         "linked_without_contract_date": 1,  # Mover
         "tm_pl_players_not_ours": 2,  # Keeper Test, Other Squad (Old Legend retired long ago)
     }

@@ -11,13 +11,16 @@ from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
+    Double,
     Enum,
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     Numeric,
     String,
@@ -363,7 +366,13 @@ class PlayerMarketValue(Base):
 
 
 class PlayerContract(Base):
-    """When the player's contract expires, as the source reported it in a snapshot."""
+    """The player's current contract, as the source reported it in a snapshot.
+
+    `signed_on` is the later of `joined_on` and `renewed_on`: on or after the
+    real signing date, so "signed on or before D" never claims a contract was
+    known earlier than it was. Null when the source gives neither date (the
+    bulk dataset), and then the expiry can't be dated.
+    """
 
     __tablename__ = "player_contracts"
 
@@ -372,6 +381,9 @@ class PlayerContract(Base):
     source: Mapped[str] = mapped_column(String(32))
     expires_on: Mapped[date] = mapped_column(Date)
     club_name: Mapped[str | None] = mapped_column(String(128))  # the source's club at that time
+    joined_on: Mapped[date | None] = mapped_column(Date)  # joined the club
+    renewed_on: Mapped[date | None] = mapped_column(Date)  # last contract renewal
+    signed_on: Mapped[date | None] = mapped_column(Date)  # max(joined_on, renewed_on)
     snapshot_id: Mapped[int] = mapped_column(ForeignKey("source_snapshots.id"))
     ingested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -382,6 +394,11 @@ class PlayerContract(Base):
 
     __table_args__ = (
         UniqueConstraint("player_id", "source", name="uq_player_contracts_player_source"),
+        CheckConstraint(
+            "signed_on IS NULL OR (signed_on >= joined_on OR joined_on IS NULL)"
+            " AND (signed_on >= renewed_on OR renewed_on IS NULL)",
+            name="signed_after_joined_and_renewed",
+        ),
     )
 
 
@@ -487,4 +504,108 @@ class PlayerMatchDecision(Base):
             unique=True,
             postgresql_where=text("superseded_by IS NULL AND decision = 'reject'"),
         ),
+    )
+
+
+VALUATION_VARIANTS = ("no_prev", "with_prev")
+
+
+class ValuationModel(Base):
+    """One trained market-value model: what it saw, how it was chosen, how it
+    scored, and the model itself (stored here so it can't drift from its row).
+
+    Training twice on the same rows gives the same `data_fingerprint` and
+    `artifact_sha256`, so a re-run finds this row instead of adding one.
+    """
+
+    __tablename__ = "valuation_models"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[str] = mapped_column(String(64), unique=True)  # "no_prev-20261130-1a2b3c4d"
+    variant: Mapped[str] = mapped_column(String(16))
+    algorithm: Mapped[str] = mapped_column(String(16))  # "xgboost"
+    library_versions: Mapped[dict] = mapped_column(JSONB)
+    features: Mapped[list] = mapped_column(JSONB)  # the ordered columns the model sees
+    train_seasons: Mapped[list] = mapped_column(JSONB)
+    validate_seasons: Mapped[list] = mapped_column(JSONB)
+    test_seasons: Mapped[list] = mapped_column(JSONB)
+    snapshot_rule: Mapped[dict] = mapped_column(JSONB)  # snapshot date, target window, minutes
+    data_fingerprint: Mapped[str] = mapped_column(String(64))  # SHA-256 of the matrices
+    params: Mapped[dict] = mapped_column(JSONB)  # the chosen settings
+    search: Mapped[list] = mapped_column(JSONB)  # every grid point with its validate score
+    best_iteration: Mapped[int] = mapped_column(Integer)
+    seed: Mapped[int] = mapped_column(Integer)
+    metrics: Mapped[dict] = mapped_column(JSONB)  # validate and test, model and baselines
+    row_counts: Mapped[dict] = mapped_column(JSONB)  # rows per split, skips, missing shares
+    passed: Mapped[bool] = mapped_column(Boolean)  # beat its baseline on test
+    artifact: Mapped[bytes] = mapped_column(LargeBinary)  # XGBoost JSON model
+    artifact_sha256: Mapped[str] = mapped_column(String(64))
+    git_commit: Mapped[str | None] = mapped_column(String(40))
+    git_dirty: Mapped[bool | None] = mapped_column(Boolean)
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    trained_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint(
+            "variant IN (" + ", ".join(f"'{v}'" for v in VALUATION_VARIANTS) + ")", name="variant"
+        ),
+        CheckConstraint("is_active = false OR passed", name="active_only_if_passed"),
+        UniqueConstraint("variant", "artifact_sha256", name="uq_valuation_models_variant_artifact"),
+        # At most one active model per variant.
+        Index(
+            "uq_valuation_models_active_variant",
+            "variant",
+            unique=True,
+            postgresql_where=text("is_active"),
+        ),
+    )
+
+
+class ValuationPrediction(Base):
+    """A model's estimate for a player from one season's features, with the
+    valuations it is compared with.
+
+    split "test": the season the model was scored on (has an actual value).
+    split "inference": a current player with no actual value in the window.
+    The bargain signal (predicted minus current value) is set only for players
+    in the current season, and `current_valued_on` says how fresh that value is.
+    """
+
+    __tablename__ = "valuation_predictions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    model_id: Mapped[int] = mapped_column(ForeignKey("valuation_models.id", ondelete="CASCADE"))
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id", ondelete="CASCADE"))
+    season_id: Mapped[int] = mapped_column(ForeignKey("seasons.id", ondelete="CASCADE"))
+    snapshot_date: Mapped[date] = mapped_column(Date)
+    split: Mapped[str] = mapped_column(String(16))
+    features: Mapped[dict] = mapped_column(JSONB)  # the exact inputs used
+    predicted_value_eur: Mapped[int] = mapped_column(BigInteger)
+    actual_value_id: Mapped[int | None] = mapped_column(
+        ForeignKey("player_market_values.id", ondelete="CASCADE")
+    )
+    actual_value_eur: Mapped[int | None] = mapped_column(BigInteger)
+    current_value_id: Mapped[int | None] = mapped_column(
+        ForeignKey("player_market_values.id", ondelete="CASCADE")
+    )
+    current_value_eur: Mapped[int | None] = mapped_column(BigInteger)
+    current_valued_on: Mapped[date | None] = mapped_column(Date)
+    bargain_eur: Mapped[int | None] = mapped_column(BigInteger)  # predicted - current
+    bargain_log: Mapped[float | None] = mapped_column(Double)  # log(predicted / current)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "model_id",
+            "player_id",
+            "season_id",
+            name="uq_valuation_predictions_model_player_season",
+        ),
+        CheckConstraint("split IN ('test', 'inference')", name="split"),
+        CheckConstraint(
+            "(bargain_eur IS NULL) = (current_value_id IS NULL)", name="bargain_needs_current"
+        ),
+        Index("ix_valuation_predictions_player", "player_id"),
     )

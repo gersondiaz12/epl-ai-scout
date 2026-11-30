@@ -8,6 +8,7 @@
   - **Live:** the self-hosted felipeall/transfermarkt-api, `app.ingest.transfermarkt_api`.
     - Local hosts only (`TRANSFERMARKT_API_URL`, default `http://127.0.0.1:8100`).
     - Runs as a scheduled job only: never import it from a router or call the API from a web request (`test_no_web_route_imports_the_job` checks).
+    - **Profiles** (`app.ingest.transfermarkt_profiles`, monthly): contract expiry plus `joined_on`, `renewed_on` and `signed_on` (the later of the two) for every linked player. The frozen bulk load never overwrites these contracts.
 - Market values are EUR as published, never converted or estimated. Show a value's date wherever it's shown.
 - **Not available from any allowed source:** progressive passes and carries, pressures, duels, aerials, shot-stopping quality (post-shot xG). Don't add a source for them without checking its terms.
 
@@ -67,6 +68,21 @@
   - Every decision needs a reason.
 - The matcher applies decisions first and only reads them, so no run ever overwrites a manual decision or changes a `manual` link.
 - Removing or moving a link deletes the data loaded through it. A new manual link gets its data on the source's next run.
+
+## Valuation features (`app/valuation/features.py`)
+
+- One row per player per feature season (from 2022-23, ≥ 270 minutes). Snapshot D = 30 June after the season. The target is the latest value in (D − 60 days, D].
+- Every query is bounded by D. Previous value: the latest on or before D of the season before. Contract: only when the current contract was signed on or before D (`player_contracts.signed_on`); a later renewal can only make it missing.
+- Only birth date and position are static, and they're listed in `STATIC` with the reason. `test_valuation_features.py` fails if anything else uses data after D. Keep that test passing for every new feature.
+- Needs `npm run api:ingest:history -- --seasons 5`, because 2021-22 supplies 2022-23's `minutes_prev`.
+
+## Valuation models (`app/valuation/train.py`, `predict.py`)
+
+- Split by season: the last completed feature season is test, the one before it validates, and the rest train. The test season is scored once, by the model refit on train + validate.
+- Tuning is the fixed 12-point grid in `GRID` only. Don't add tuning to get past a baseline; a model that fails is stored and reported as failing.
+- Bars: `no_prev` must beat B1 (age band × position median) and `with_prev` must beat B2 (last value carried forward), on test log-RMSE *and* MdAPE. A shuffled-target model must not beat B1 on validate. Only a passing model can be `is_active` (a check constraint enforces this).
+- `valuation_models` stores the artifact (XGBoost JSON), features, seasons, grid, metrics and a data fingerprint. Retraining on the same rows finds the same row.
+- `valuation_predictions` covers the test season, plus the bargain signal (predicted minus latest value, with that value's date) for current players. Read only predictions from active models.
 
 ## Gotchas
 
