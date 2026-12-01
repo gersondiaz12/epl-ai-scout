@@ -247,6 +247,8 @@ export type SimilarPlayer = {
   club: ClubRef;
   /** Euclidean distance between style vectors; smaller is more alike. */
   distance: number;
+  /** 0–100: share of the pool whose style is further from the player's than this one. */
+  similarity: number;
   style: StyleProfile;
 };
 
@@ -261,6 +263,8 @@ export type SimilarPlayers = {
   style: StyleProfile | null;
   /** Nearest first. */
   players: SimilarPlayer[];
+  /** Same-position players with a vector in this build, the player excluded. */
+  pool_size: number;
   unknown_age_excluded: number;
   unavailable_reason: "no_build" | "goalkeeper" | "under_min_minutes" | null;
 };

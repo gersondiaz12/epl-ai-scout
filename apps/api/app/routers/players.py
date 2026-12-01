@@ -242,6 +242,7 @@ def similar_players(
         "player_id": player_id,
         "position": position,
         "players": [],
+        "pool_size": 0,
         "unknown_age_excluded": 0,
         "style": None,
     }
@@ -273,6 +274,17 @@ def similar_players(
         PlayerStyleVector.player_id != player_id,
         PlayerStyleVector.minutes_window >= max(min_minutes or 0, version.min_minutes),
     ]
+    # Similarity is ranked against every same-position vector in the build,
+    # before any filter, so a filter never changes a player's score.
+    pool = list(
+        session.scalars(
+            select(distance).where(
+                PlayerStyleVector.version_id == version.id,
+                PlayerStyleVector.position == target.position,
+                PlayerStyleVector.player_id != player_id,
+            )
+        )
+    )
     unknown_age = 0
     if min_age is not None or max_age is not None:
         today = date.today()
@@ -309,10 +321,16 @@ def similar_players(
                 age=age_on(row.player.birth_date, date.today()),
                 club=club_ref(row),
                 distance=d,
+                similarity=percentile(d, pool, higher_is_better=False),
                 style=style(v),
             )
         )
-    found_out = {"style": style(target), "players": players, "unknown_age_excluded": unknown_age}
+    found_out = {
+        "style": style(target),
+        "players": players,
+        "pool_size": len(pool),
+        "unknown_age_excluded": unknown_age,
+    }
     return SimilarPlayersOut(
         **{**empty, **found_out},
         **about,

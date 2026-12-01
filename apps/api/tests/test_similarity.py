@@ -268,11 +268,17 @@ def test_nearest_are_same_position_ordered_by_euclidean_distance(client, session
         )
     assert [p["distance"] for p in out["players"]] == sorted(p["distance"] for p in out["players"])
     assert out["players"][0]["club"]["slug"] == "arsenal"
+    # Similarity: share of the 4 other defenders further away (ties count half).
+    assert out["pool_size"] == 4
+    assert [p["similarity"] for p in out["players"]] == [87.5, 62.5, 37.5, 12.5]
 
 
 def test_filters_by_age_and_minutes(client, session_factory, league):
     run_build(session_factory)
+    full = {p["name"]: p["similarity"] for p in similar(client, league["Stopper"])["players"]}
     young = similar(client, league["Stopper"], max_age=26)
+    # Filters never change a score: it's ranked against the whole group.
+    assert all(p["similarity"] == full[p["name"]] for p in young["players"])
     assert {p["name"] for p in young["players"]} == {"Wall", "Overlap"}  # 25 and 23
     assert young["unknown_age_excluded"] == 1  # Wingback has no birth date
     old = similar(client, league["Stopper"], min_age=26)

@@ -6,8 +6,8 @@ import { type ReactNode, Suspense } from "react";
 import { ClubSwitcher } from "@/components/club-switcher";
 import { DataSourceNote } from "@/components/data-source-note";
 import { PageLoading } from "@/components/page-loading";
+import { SimilarPlayers } from "@/components/similar-players";
 import { SiteHeader } from "@/components/site-header";
-import { EmptySlot } from "@/components/ui/empty-slot";
 import { NotAvailable } from "@/components/ui/not-available";
 import { PercentileBar } from "@/components/ui/percentile-bar";
 import {
@@ -19,7 +19,7 @@ import {
   formatPer90,
   formatPercent,
 } from "@/lib/format";
-import { getClubs, getPlayer } from "@/lib/api";
+import { getClubs, getPlayer, getSimilarPlayers } from "@/lib/api";
 import { formatSeason } from "@/lib/season";
 import {
   POSITION_LABELS,
@@ -200,7 +200,11 @@ export default function PlayerPage({ params }: PageProps<"/players/[id]">) {
 async function PlayerContent({ params }: Pick<PageProps<"/players/[id]">, "params">) {
   await connection();
   const { id } = await params;
-  const [player, clubs] = await Promise.all([getPlayer(id), getClubs()]);
+  const [player, clubs, similar] = await Promise.all([
+    getPlayer(id),
+    getClubs(),
+    getSimilarPlayers(id),
+  ]);
   if (!player) notFound();
 
   const { club, totals, percentiles, market_value: marketValue } = player;
@@ -401,10 +405,7 @@ async function PlayerContent({ params }: Pick<PageProps<"/players/[id]">, "param
               marketValue={marketValue}
               position={player.position}
             />
-            {/* TODO: similar players. Comes from apps/api; same-position players with a close per-90 profile. */}
-            <EmptySlot slot="similar-players" title="Similar players">
-              Players in the same position with a similar per-90 profile will be listed here.
-            </EmptySlot>
+            <SimilarPlayers data={similar} name={player.name} position={player.position} />
           </div>
 
           <DataSourceNote />

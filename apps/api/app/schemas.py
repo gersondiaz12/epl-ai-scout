@@ -227,6 +227,9 @@ class SimilarPlayerOut(BaseModel):
     age: int | None
     club: ClubRef
     distance: float  # Euclidean distance between style vectors; smaller is more alike
+    # Share (0-100) of the pool whose style is further from the player's than
+    # this one is: app.metrics.percentile of the distance, lower being closer.
+    similarity: float
     style: StyleProfile
 
 
@@ -240,5 +243,8 @@ class SimilarPlayersOut(BaseModel):
     min_minutes: int  # window minutes needed for a vector
     style: StyleProfile | None  # the player's own vector inputs
     players: list[SimilarPlayerOut]  # nearest first
+    # Same-position players with a vector in this build, the player excluded:
+    # what similarity is measured against (filters don't change it).
+    pool_size: int
     unknown_age_excluded: int  # left out because an age filter was set and the age is unknown
     unavailable_reason: Literal["no_build", "goalkeeper", "under_min_minutes"] | None

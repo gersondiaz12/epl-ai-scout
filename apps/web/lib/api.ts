@@ -10,6 +10,7 @@ import type {
   Position,
   PositionGroup,
   Season,
+  SimilarPlayers,
 } from "./types";
 import { SEARCH_LIMIT } from "./types";
 
@@ -65,6 +66,15 @@ export async function getPlayer(id: string): Promise<PlayerProfile | null> {
   cacheTag("football");
   if (!/^\d+$/.test(id)) return null;
   return get<PlayerProfile>(`/players/${id}`);
+}
+
+/** The players nearest in style, nearest first, ranked by the API. */
+export async function getSimilarPlayers(id: string, limit = 5): Promise<SimilarPlayers | null> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("football");
+  if (!/^\d+$/.test(id)) return null;
+  return get<SimilarPlayers>(`/players/${id}/similar?limit=${limit}`);
 }
 
 /** The league's players ranked by FPL form (top 50), ranked by the API. */
