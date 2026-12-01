@@ -9,6 +9,7 @@ import enum
 from datetime import date, datetime
 from decimal import Decimal
 
+from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -644,4 +645,71 @@ class ValuationPrediction(Base):
             "(bargain_eur IS NULL) = (current_value_id IS NULL)", name="bargain_needs_current"
         ),
         Index("ix_valuation_predictions_player", "player_id"),
+    )
+
+
+STYLE_DIMENSIONS = 5  # app/similarity/vectors.py METRICS
+
+
+class StyleVectorVersion(Base):
+    """One build of the style vectors: its settings, the per-position reference
+    statistics used to normalise, and a fingerprint of the inputs. Immutable;
+    a rebuild with changed inputs adds a new version and makes it current."""
+
+    __tablename__ = "style_vector_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    built_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    is_current: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    builder_version: Mapped[str] = mapped_column(String(16))
+    window_seasons: Mapped[list] = mapped_column(JSONB)  # e.g. ["2025-26", "2026-27"]
+    metrics: Mapped[list] = mapped_column(JSONB)  # the ordered vector dimensions
+    weights: Mapped[dict] = mapped_column(JSONB)  # {position: [weight per dimension]}
+    clip: Mapped[float] = mapped_column(Double)
+    min_minutes: Mapped[int] = mapped_column(Integer)
+    reference: Mapped[dict] = mapped_column(JSONB)  # {position: {metric: {mean, sd, n}}}
+    input_fingerprint: Mapped[str] = mapped_column(String(64), unique=True)
+    counts: Mapped[dict] = mapped_column(JSONB)  # vectors per position, skips by reason
+
+    __table_args__ = (
+        Index(
+            "uq_style_vector_versions_current",
+            "is_current",
+            unique=True,
+            postgresql_where=text("is_current"),
+        ),
+    )
+
+
+class PlayerStyleVector(Base):
+    """A player's style in one build: per-90 rates over the window, their
+    clipped, weighted z-scores within the position group, and that vector."""
+
+    __tablename__ = "player_style_vectors"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_id: Mapped[int] = mapped_column(
+        ForeignKey("style_vector_versions.id", ondelete="CASCADE")
+    )
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id", ondelete="CASCADE"))
+    position: Mapped[Position] = mapped_column(
+        Enum(
+            Position,
+            name="player_position",
+            values_callable=lambda e: [m.value for m in e],
+            create_type=False,
+        )
+    )
+    minutes_window: Mapped[int] = mapped_column(Integer)
+    minutes_current: Mapped[int] = mapped_column(Integer)  # this season's share of the window
+    per90: Mapped[dict] = mapped_column(JSONB)
+    z: Mapped[dict] = mapped_column(JSONB)  # weighted, clipped z-scores
+    embedding: Mapped[list[float]] = mapped_column(VECTOR(STYLE_DIMENSIONS))
+
+    __table_args__ = (
+        UniqueConstraint("version_id", "player_id", name="uq_player_style_vectors_version_player"),
+        # Exact search: a filtered scan over one build's ~300 vectors. No ANN
+        # index (approximate, and loses recall under filters) until a build
+        # exceeds ~10k vectors.
+        Index("ix_player_style_vectors_version_position", "version_id", "position"),
     )

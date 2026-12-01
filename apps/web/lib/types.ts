@@ -226,3 +226,41 @@ export type PlayerSearchParams = {
 export const SEARCH_AGE_MIN = 15;
 export const SEARCH_AGE_MAX = 45;
 export const SEARCH_LIMIT = 100;
+
+/** A player's style-vector inputs in one build. Mirrors StyleProfile in app/schemas.py. */
+export type StyleProfile = {
+  /** Minutes over the window seasons. */
+  minutes_window: number;
+  /** Of which this season. */
+  minutes_current: number;
+  /** Metric -> rate per 90 over the window. */
+  per90: Record<string, number>;
+  /** Metric -> clipped, weighted z-score within the position group. */
+  z: Record<string, number>;
+};
+
+export type SimilarPlayer = {
+  player_id: number;
+  name: string;
+  position: Position;
+  age: number | null;
+  club: ClubRef;
+  /** Euclidean distance between style vectors; smaller is more alike. */
+  distance: number;
+  style: StyleProfile;
+};
+
+export type SimilarPlayers = {
+  player_id: number;
+  position: Position;
+  version_id: number | null;
+  built_at: string | null;
+  window_seasons: string[];
+  metrics: string[];
+  min_minutes: number;
+  style: StyleProfile | null;
+  /** Nearest first. */
+  players: SimilarPlayer[];
+  unknown_age_excluded: number;
+  unavailable_reason: "no_build" | "goalkeeper" | "under_min_minutes" | null;
+};

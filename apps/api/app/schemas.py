@@ -209,3 +209,36 @@ class PlayerSearchOut(BaseModel):
     # Left out only because an age filter is set and FPL has no birth date for them.
     unknown_age_excluded: int
     players: list[PlayerSearchRow]  # best match first, then most minutes
+
+
+class StyleProfile(BaseModel):
+    """A player's style vector inputs in one build."""
+
+    minutes_window: int  # minutes over the window seasons
+    minutes_current: int  # of which this season
+    per90: dict[str, float]  # metric -> rate per 90 over the window
+    z: dict[str, float]  # metric -> clipped, weighted z-score within the position group
+
+
+class SimilarPlayerOut(BaseModel):
+    player_id: int
+    name: str
+    position: Position
+    age: int | None
+    club: ClubRef
+    distance: float  # Euclidean distance between style vectors; smaller is more alike
+    style: StyleProfile
+
+
+class SimilarPlayersOut(BaseModel):
+    player_id: int
+    position: Position
+    version_id: int | None  # the style-vector build the answer comes from
+    built_at: datetime | None
+    window_seasons: list[str]
+    metrics: list[str]  # vector dimensions, in order
+    min_minutes: int  # window minutes needed for a vector
+    style: StyleProfile | None  # the player's own vector inputs
+    players: list[SimilarPlayerOut]  # nearest first
+    unknown_age_excluded: int  # left out because an age filter was set and the age is unknown
+    unavailable_reason: Literal["no_build", "goalkeeper", "under_min_minutes"] | None

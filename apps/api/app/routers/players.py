@@ -3,7 +3,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
@@ -18,11 +18,14 @@ from app.metrics import (
     sum_totals,
 )
 from app.models import (
+    Player,
     PlayerMarketValue,
     PlayerSeasonStats,
     PlayerSeasonTotals,
+    PlayerStyleVector,
     Position,
     Season,
+    StyleVectorVersion,
     ValuationModel,
     ValuationPrediction,
 )
@@ -35,8 +38,13 @@ from app.schemas import (
     Percentiles,
     PlayerOut,
     SeasonTotals,
+    SimilarPlayerOut,
+    SimilarPlayersOut,
+    StyleProfile,
     ValuationOut,
 )
+from app.similarity.vectors import METRICS as STYLE_METRICS
+from app.similarity.vectors import MIN_MINUTES
 
 router = APIRouter(prefix="/players", tags=["players"])
 
@@ -190,4 +198,123 @@ def get_player(player_id: int, session: SessionDep, season: SeasonQuery = None) 
         market_value=latest_market_value(session, player.id),
         valuation=valuation(session, player.id, position),
         valuation_stats_only=valuation(session, player.id, position, STATS_ONLY_VARIANT),
+    )
+
+
+def style(v: PlayerStyleVector) -> StyleProfile:
+    return StyleProfile(
+        minutes_window=v.minutes_window,
+        minutes_current=v.minutes_current,
+        per90=v.per90,
+        z=v.z,
+    )
+
+
+def years_before(day: date, years: int) -> date:
+    try:
+        return day.replace(year=day.year - years)
+    except ValueError:  # 29 February
+        return day.replace(year=day.year - years, day=28)
+
+
+@router.get("/{player_id}/similar")
+def similar_players(
+    player_id: int,
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=25)] = 10,
+    min_age: Annotated[int | None, Query(ge=15, le=45)] = None,
+    max_age: Annotated[int | None, Query(ge=15, le=45)] = None,
+    min_minutes: Annotated[
+        int | None, Query(ge=0, description=f"Window minutes; never below {MIN_MINUTES}.")
+    ] = None,
+) -> SimilarPlayersOut:
+    """The nearest players by style in the current build: same position group
+    only (z-scores are within the group), exact Euclidean search, nearest first."""
+    if min_age is not None and max_age is not None and min_age > max_age:
+        raise HTTPException(422, "min_age is above max_age")
+    s = get_season(session, None)
+    rows = [r for r in season_rows(session, s.id) if r.player_id == player_id]
+    if not rows:
+        raise HTTPException(404, f"Player {player_id} has no league record in {s.label}")
+    position = current_row(rows).position
+    version = session.scalar(select(StyleVectorVersion).where(StyleVectorVersion.is_current))
+    empty = {
+        "player_id": player_id,
+        "position": position,
+        "players": [],
+        "unknown_age_excluded": 0,
+        "style": None,
+    }
+    if version is None:
+        return SimilarPlayersOut(
+            **empty, version_id=None, built_at=None, window_seasons=[], metrics=list(STYLE_METRICS),
+            min_minutes=MIN_MINUTES, unavailable_reason="no_build",
+        )  # fmt: skip
+    about = {
+        "version_id": version.id,
+        "built_at": version.built_at,
+        "window_seasons": version.window_seasons,
+        "metrics": version.metrics,
+        "min_minutes": version.min_minutes,
+    }
+    target = session.scalar(
+        select(PlayerStyleVector).where(
+            PlayerStyleVector.version_id == version.id, PlayerStyleVector.player_id == player_id
+        )
+    )
+    if target is None:
+        reason = "goalkeeper" if position == Position.GK else "under_min_minutes"
+        return SimilarPlayersOut(**empty, **about, unavailable_reason=reason)
+
+    distance = PlayerStyleVector.embedding.l2_distance(target.embedding).label("distance")
+    where = [
+        PlayerStyleVector.version_id == version.id,
+        PlayerStyleVector.position == target.position,
+        PlayerStyleVector.player_id != player_id,
+        PlayerStyleVector.minutes_window >= max(min_minutes or 0, version.min_minutes),
+    ]
+    unknown_age = 0
+    if min_age is not None or max_age is not None:
+        today = date.today()
+        unknown_age = session.scalar(
+            select(func.count())
+            .select_from(PlayerStyleVector)
+            .join(Player, Player.id == PlayerStyleVector.player_id)
+            .where(*where, Player.birth_date.is_(None))
+        )
+        if min_age is not None:  # age >= min_age
+            where.append(Player.birth_date <= years_before(today, min_age))
+        if max_age is not None:  # age <= max_age, i.e. not yet max_age + 1
+            where.append(Player.birth_date > years_before(today, max_age + 1))
+    found = session.execute(
+        select(PlayerStyleVector, distance)
+        .join(Player, Player.id == PlayerStyleVector.player_id)
+        .where(*where)
+        .order_by(distance, PlayerStyleVector.player_id)
+        .limit(limit)
+    ).all()
+    current_rows: dict[int, list[PlayerSeasonStats]] = defaultdict(list)
+    ids = {v.player_id for v, _ in found}
+    for r in season_rows(session, s.id):
+        if r.player_id in ids:
+            current_rows[r.player_id].append(r)
+    players = []
+    for v, d in found:
+        row = current_row(current_rows[v.player_id])
+        players.append(
+            SimilarPlayerOut(
+                player_id=v.player_id,
+                name=row.player.name,
+                position=v.position,
+                age=age_on(row.player.birth_date, date.today()),
+                club=club_ref(row),
+                distance=d,
+                style=style(v),
+            )
+        )
+    found_out = {"style": style(target), "players": players, "unknown_age_excluded": unknown_age}
+    return SimilarPlayersOut(
+        **{**empty, **found_out},
+        **about,
+        unavailable_reason=None,
     )

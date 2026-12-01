@@ -85,6 +85,18 @@
 - `valuation_models` stores the artifact (XGBoost JSON), features, seasons, grid, metrics and a data fingerprint. Retraining on the same rows finds the same row.
 - `valuation_predictions` covers the test season, plus the bargain signal (predicted minus latest value, with that value's date) for current players. Read only predictions from active models.
 
+## Style similarity (`app/similarity/`)
+
+- **Vector:** xG, xA, tackles, CBI and recoveries per 90, in that order, over the previous complete season plus the current season to date (totals summed, then divided).
+  - Goals, assists and team metrics (xG conceded, clean sheets) are left out.
+  - Forwards' CBI has weight 0.
+  - Weights are fixed in `vectors.py`, never tuned.
+- **Normalisation:** z-scores within the FPL position group, against the players given a vector in the same build (population sd), clipped to ±3. Compare players only within a group.
+- **Who gets a vector:** players with ≥ 900 window minutes. A null count is skipped with a reason, never 0. Goalkeepers get none: every allowed keeper metric describes the defence, and shot-stopping data isn't available.
+- **Builds:** each build is an immutable `style_vector_versions` row, fingerprinted. An unchanged rebuild writes nothing; a changed one becomes current in the same transaction. `npm run api:ingest` chains the build.
+- **Search:** exact Euclidean search (`<->`) with a btree index on (version, position). No ANN index below about 10k vectors per build: HNSW is approximate and loses recall under filters.
+- **Checks:** run `npm run api:similarity:evaluate` after changing anything above. DEF and MID need a role-agreement lift of at least 1.5.
+
 ## Gotchas
 
 - Settings come from `app/config.py` (pydantic-settings), which loads `apps/api/.env`. Claude can't read or write `.env` files (a deny rule), so never open them.
