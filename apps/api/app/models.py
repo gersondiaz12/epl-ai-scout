@@ -402,6 +402,42 @@ class PlayerContract(Base):
     )
 
 
+class PlayerContractSnapshot(Base):
+    """A player's contract as the source showed it on `captured_on`: one row per
+    profiles run, never overwritten, so the contract on record at a past date
+    can be read back (the latest capture on or before it).
+
+    `player_contracts` holds only the current contract, so it can't say what
+    was known at a past date; the valuation features read this table instead.
+    """
+
+    __tablename__ = "player_contract_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id", ondelete="CASCADE"))
+    source: Mapped[str] = mapped_column(String(32))
+    captured_on: Mapped[date] = mapped_column(Date)  # the day the profile was fetched
+    expires_on: Mapped[date] = mapped_column(Date)
+    club_name: Mapped[str | None] = mapped_column(String(128))
+    joined_on: Mapped[date | None] = mapped_column(Date)
+    renewed_on: Mapped[date | None] = mapped_column(Date)
+    signed_on: Mapped[date | None] = mapped_column(Date)
+    snapshot_id: Mapped[int] = mapped_column(ForeignKey("source_snapshots.id"))
+    ingested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "player_id",
+            "source",
+            "captured_on",
+            name="uq_player_contract_snapshots_player_source_day",
+        ),
+        CheckConstraint("signed_on IS NULL OR signed_on <= captured_on", name="signed_by_capture"),
+    )
+
+
 class MatchRun(Base):
     """One run of the identity matcher for a source dataset, with its settings and counts."""
 

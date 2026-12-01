@@ -12,8 +12,20 @@ from sqlalchemy import select
 
 from app.ingest.fpl import load
 from app.ingest.transfermarkt import load_transfermarkt
-from app.ingest.transfermarkt_profiles import fetch_profiles, load_profiles, parse_profile
-from app.models import Player, PlayerContract, PlayerSourceId, SourceSnapshot
+from app.ingest.transfermarkt_profiles import (
+    CacheMiss,
+    fetch_profiles,
+    load_profiles,
+    parse_profile,
+    refuse,
+)
+from app.models import (
+    Player,
+    PlayerContract,
+    PlayerContractSnapshot,
+    PlayerSourceId,
+    SourceSnapshot,
+)
 from tests import fpl_payload as fpl
 from tests import transfermarkt_payload as bulk
 
@@ -71,10 +83,10 @@ def ours(session_factory):
     return ids
 
 
-def run(session_factory, cache, api):
+def run(session_factory, cache, api, day=date(2026, 11, 22)):
     with session_factory() as session:
         fetched = fetch_profiles(
-            session, base_url=BASE, cache_root=cache, today=date(2026, 11, 22),
+            session, base_url=BASE, cache_root=cache, today=day,
             transport=httpx.MockTransport(api), sleep=lambda s: None,
         )  # fmt: skip
     with session_factory() as session, session.begin():
@@ -108,6 +120,7 @@ def test_load_stores_dated_contracts_and_counts_skips(session_factory, ours, tmp
         "profiles": 3,
         "contracts_seen": 2,
         "contracts_written": 2,
+        "contract_snapshots_written": 2,
         "with_signing_date": 2,
         "skipped": {"profile_not_found": 1, "no_contract_expiry": 1},
     }
@@ -126,6 +139,56 @@ def test_rerun_same_day_makes_no_requests_and_writes_nothing(session_factory, ou
     api = FakeApi()
     summary = run(session_factory, tmp_path, api)
     assert api.calls == [] and summary["contracts_written"] == 0
+    assert summary["contract_snapshots_written"] == 0
+
+
+def history(session_factory):
+    with session_factory() as session:
+        return sorted(
+            (c.player_id, c.captured_on, c.expires_on)
+            for c in session.scalars(select(PlayerContractSnapshot))
+        )
+
+
+def test_each_day_adds_a_dated_capture_and_keeps_earlier_ones(session_factory, ours, tmp_path):
+    run(session_factory, tmp_path, FakeApi())
+    PROFILES["101"] = profile("2024-07-04", "2031-06-30", renewed="2026-12-01")
+    try:
+        summary = run(session_factory, tmp_path, FakeApi(), day=date(2026, 12, 22))
+    finally:
+        PROFILES["101"] = profile("2024-07-04", "2028-06-30")
+    assert summary["contract_snapshots_written"] == 2
+    s, m = ours["Striker"], ours["Mover"]
+    assert history(session_factory) == [
+        (s, date(2026, 11, 22), date(2028, 6, 30)),
+        (s, date(2026, 12, 22), date(2031, 6, 30)),
+        (m, date(2026, 11, 22), date(2030, 6, 30)),
+        (m, date(2026, 12, 22), date(2030, 6, 30)),
+    ]
+    # The current contract follows the latest run.
+    assert contracts(session_factory)[s][0] == date(2031, 6, 30)
+
+
+def test_a_signing_date_after_the_fetch_day_is_skipped(session_factory, ours, tmp_path):
+    summary = run(session_factory, tmp_path, FakeApi(), day=date(2025, 1, 1))
+    # Striker joined 2024-07-04 (fine); the Mover renewal on 2025-09-01 is after the day.
+    assert summary["skipped"]["signed_after_fetch_day"] == 1
+    assert [p for p, *_ in history(session_factory)] == [ours["Striker"]]
+
+
+def test_reloading_a_day_from_cache_makes_no_requests(session_factory, ours, tmp_path):
+    run(session_factory, tmp_path, FakeApi())
+    with session_factory() as session:
+        fetched = fetch_profiles(
+            session, base_url=BASE, cache_root=tmp_path, today=date(2026, 11, 22),
+            transport=httpx.MockTransport(refuse),
+        )  # fmt: skip
+        assert fetched.stats["requests"] == 0
+        with pytest.raises(CacheMiss):
+            fetch_profiles(
+                session, base_url=BASE, cache_root=tmp_path, today=date(2026, 11, 23),
+                transport=httpx.MockTransport(refuse),
+            )  # fmt: skip
 
 
 def test_the_frozen_bulk_load_never_overwrites_a_profile_contract(session_factory, ours, tmp_path):

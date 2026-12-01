@@ -17,6 +17,7 @@ from app.ingest.fpl import load
 from app.models import (
     Player,
     PlayerContract,
+    PlayerContractSnapshot,
     PlayerMarketValue,
     PlayerSeasonTotals,
     Season,
@@ -98,11 +99,23 @@ def db(session_factory):
         value("Keeper", date(2024, 6, 1), 5_000_000)
         value("Keeper", date(2025, 6, 10), 6_000_000)
         value("Forward", date(2025, 3, 1), 9_000_000)  # before the target window
+        # Striker's contract as captured before D; Keeper's only in the current
+        # contract table, which the features never read.
+        session.add(
+            PlayerContractSnapshot(
+                player_id=ids["Striker"],
+                source="transfermarkt",
+                captured_on=date(2025, 3, 1),
+                expires_on=date(2028, 6, 30),
+                joined_on=date(2024, 7, 4),
+                signed_on=date(2024, 7, 4),
+                snapshot_id=snap.id,
+            )
+        )
         session.add(
             PlayerContract(
-                player_id=ids["Striker"], source="transfermarkt",
-                expires_on=date(2028, 6, 30), joined_on=date(2024, 7, 4),
-                signed_on=date(2024, 7, 4), snapshot_id=snap.id,
+                player_id=ids["Keeper"], source="transfermarkt", expires_on=date(2027, 6, 30),
+                joined_on=date(2020, 7, 1), signed_on=date(2020, 7, 1), snapshot_id=snap.id,
             )
         )  # fmt: skip
     return {"ids": ids, "seasons": seasons, "snap": snap.id}
@@ -163,6 +176,9 @@ def test_values(session_factory, db):
     # No 2023-24 row while 2023-24 is loaded: 0 league minutes, a real zero.
     assert k["age"] is None and k["pos_gk"] == 1.0 and k["minutes_prev"] == 0.0
     assert k["saves_p90"] == pytest.approx(95 / 3420 * 90)
+    # Keeper's current contract was signed long before D, but no capture
+    # exists from before D, so it isn't known at D.
+    assert k["contract_years_left"] is None and k["contract_known"] == 0.0
 
 
 def test_previous_minutes_are_unknown_only_when_that_season_isnt_loaded(session_factory, db):
@@ -207,23 +223,38 @@ def test_data_after_the_snapshot_never_changes_a_feature(session_factory, db):
         value("Keeper", date(2025, 1, 15), 1)  # after the previous snapshot, before the window
         value("Forward", date(2025, 7, 15), 50_000_000)  # would give Forward a target
         session.add(totals(ids["Striker"], seasons["2025-26"], 3420, goals=40))  # a later season
-        contract = session.scalar(select(PlayerContract))
-        # A renewal signed after D replaces the stored contract.
-        contract.expires_on, contract.renewed_on = date(2031, 6, 30), date(2025, 9, 1)
-        contract.signed_on = date(2025, 9, 1)
-    after = as_dict(table(session_factory))
-    contract_cols = {"contract_years_left", "contract_known"}
-    for pid, (feats, *rest) in before.items():
-        a_feats, *a_rest = after[pid]
-        assert {k: v for k, v in a_feats.items() if k not in contract_cols} == {
-            k: v for k, v in feats.items() if k not in contract_cols
-        }
-        assert a_rest == rest
-        # Only the current contract is stored: a later renewal can make the
-        # feature missing, never give it the new expiry.
-        assert a_feats["contract_years_left"] in (None, feats["contract_years_left"])
-    striker = after[ids["Striker"]][0]
-    assert striker["contract_years_left"] is None and striker["contract_known"] == 0.0
+        # Striker renews after D: a new capture, and the current contract changes.
+        session.add(
+            PlayerContractSnapshot(
+                player_id=ids["Striker"],
+                source="transfermarkt",
+                captured_on=date(2025, 9, 2),
+                expires_on=date(2031, 6, 30),
+                joined_on=date(2024, 7, 4),
+                renewed_on=date(2025, 9, 1),
+                signed_on=date(2025, 9, 1),
+                snapshot_id=db["snap"],
+            )
+        )
+        session.add(
+            PlayerContract(
+                player_id=ids["Striker"],
+                source="transfermarkt",
+                expires_on=date(2031, 6, 30),
+                renewed_on=date(2025, 9, 1),
+                signed_on=date(2025, 9, 1),
+                snapshot_id=db["snap"],
+            )
+        )
+        # Keeper's current contract is replaced by a transfer after D.
+        keeper = session.scalar(
+            select(PlayerContract).where(PlayerContract.player_id == ids["Keeper"])
+        )
+        keeper.expires_on, keeper.joined_on, keeper.signed_on = (
+            date(2029, 6, 30), date(2025, 8, 1), date(2025, 8, 1),
+        )  # fmt: skip
+    # Every feature, including whether it is missing, is unchanged.
+    assert as_dict(table(session_factory)) == before
 
 
 def test_deleting_everything_after_the_snapshot_gives_the_same_table(session_factory, db):
@@ -241,6 +272,10 @@ def test_deleting_everything_after_the_snapshot_gives_the_same_table(session_fac
     full = as_dict(table(session_factory))
     with session_factory() as session, session.begin():
         session.execute(delete(PlayerMarketValue).where(PlayerMarketValue.valued_on > D))
+        session.execute(
+            delete(PlayerContractSnapshot).where(PlayerContractSnapshot.captured_on > D)
+        )
+        session.execute(delete(PlayerContract))  # the current contract never counts
         later = [sid for label, sid in seasons.items() if snapshot_date(label) > D]
         session.execute(delete(PlayerSeasonTotals).where(PlayerSeasonTotals.season_id.in_(later)))
     assert as_dict(table(session_factory)) == full

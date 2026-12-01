@@ -9,9 +9,12 @@ an explicit bound:
 - totals: season S and S-1 only (both ended before D); no S-1 row in a
   loaded season means 0 league minutes, and an unloaded S-1 means unknown;
 - previous value: the latest valuation on or before D(S-1);
-- contract: the expiry only when the current contract was signed on or
-  before D (`player_contracts.signed_on`); a contract signed after D can
-  only make the feature missing, never give it a value;
+- contract: the contract on record at D, i.e. the latest capture in
+  `player_contract_snapshots` dated on or before D (and signed by then).
+  The current contract (`player_contracts`) is never used: whether it was
+  signed before D depends on renewals and transfers after D, so even its
+  missingness would leak. With no capture before D the feature is missing;
+  history starts with the first monthly profiles run (2026-11-30);
 - target (not a feature): the latest valuation in (D - 60 days, D].
 
 Two attributes are treated as fixed, and are the only inputs not bounded by D:
@@ -33,7 +36,7 @@ from app.db import SessionLocal
 from app.metrics import PER90_MIN_MINUTES, per90
 from app.models import (
     Player,
-    PlayerContract,
+    PlayerContractSnapshot,
     PlayerMarketValue,
     PlayerSeasonStats,
     PlayerSeasonTotals,
@@ -142,6 +145,17 @@ def latest_values(session: Session, *, after: date | None, upto: date):
     return {v.player_id: v for v in session.scalars(stmt)}
 
 
+def contracts_at(session: Session, d: date) -> dict[int, PlayerContractSnapshot]:
+    """Per player, the latest contract capture dated on or before D."""
+    stmt = (
+        select(PlayerContractSnapshot)
+        .where(PlayerContractSnapshot.captured_on <= d)
+        .ext(distinct_on(PlayerContractSnapshot.player_id))
+        .order_by(PlayerContractSnapshot.player_id, PlayerContractSnapshot.captured_on.desc())
+    )
+    return {c.player_id: c for c in session.scalars(stmt)}
+
+
 def totals(session: Session, label: str) -> dict[int, PlayerSeasonTotals]:
     return {
         t.player_id: t
@@ -176,9 +190,7 @@ def build(session: Session, label: str, *, require_target: bool = True) -> Featu
     prev_values = latest_values(session, after=None, upto=d_prev)
     position = positions(session)
     players = {p.id: p for p in session.scalars(select(Player))}
-    # Only the current contract is stored: its expiry counts at D only if it was
-    # signed on or before D (signed_on, from app.ingest.transfermarkt_profiles).
-    contracts = {c.player_id: c for c in session.scalars(select(PlayerContract))}
+    contracts = contracts_at(session, d)
 
     for pid, t in sorted(season_totals.items()):
         if t.minutes < PER90_MIN_MINUTES:

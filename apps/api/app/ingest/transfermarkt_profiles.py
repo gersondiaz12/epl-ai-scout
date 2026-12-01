@@ -2,6 +2,7 @@
 
     uv run python -m app.ingest.transfermarkt_profiles            # reuse today's cache
     uv run python -m app.ingest.transfermarkt_profiles --refresh
+    uv run python -m app.ingest.transfermarkt_profiles --from-cache 2026-11-30
 
 A scheduled job only (monthly is enough: contracts change rarely). Same
 permission, local-only address, throttle and backoff as
@@ -15,6 +16,12 @@ before parsing. The contract row is upserted with `signed_on` = the later of
 joined and renewed, so the valuation features can tell whether the expiry was
 already known at a past snapshot date. Only a changed value rewrites a row,
 and the frozen bulk load never overwrites a contract written here.
+
+Each run also appends the contracts to `player_contract_snapshots`, dated with
+the day they were fetched and never overwritten, so the contract on record
+at a past date can be read back later. `--from-cache DAY` reloads a day's
+cached responses without any request (it stops if one is missing), so
+history comes only from what was actually fetched that day.
 """
 
 import argparse
@@ -36,15 +43,24 @@ from app.config import settings
 from app.db import SessionLocal
 from app.ingest.transfermarkt import LIVE_DATASET, SOURCE, parse_date, upsert_changed
 from app.ingest.transfermarkt_api import DEFAULT_DELAY, Fetcher, check_local, write_manifest
-from app.models import PlayerContract, PlayerSourceId, SourceSnapshot
+from app.models import PlayerContract, PlayerContractSnapshot, PlayerSourceId, SourceSnapshot
 
 log = logging.getLogger("ingest.transfermarkt_profiles")
 
 CACHE_ROOT = Path(__file__).resolve().parents[2] / "data" / "raw" / "transfermarkt-api-profiles"
 
 
+class CacheMiss(Exception):
+    """--from-cache needed a response that wasn't cached that day."""
+
+
+def refuse(request: httpx.Request) -> httpx.Response:
+    raise CacheMiss(f"{request.url.path} isn't in that day's cache")
+
+
 @dataclass
 class Profiles:
+    day: date  # when the responses were fetched: the capture date of the contracts
     folder: Path
     bodies: dict[str, dict | None]  # Transfermarkt id -> profile (None: 404)
     stats: dict[str, int] = field(default_factory=dict)
@@ -74,13 +90,14 @@ def fetch_profiles(
     sleep: Callable[[float], None] = time.sleep,
 ) -> Profiles:
     """One profile per linked player, cached; reads the DB, writes nothing to it."""
-    folder = cache_root / (today or date.today()).isoformat()
+    day = today or date.today()
+    folder = cache_root / day.isoformat()
     ids = linked_ids(session)
     with httpx.Client(base_url=check_local(base_url), timeout=120, transport=transport) as http:
         f = Fetcher(http, folder, refresh=refresh, delay=delay, sleep=sleep)
         bodies = {tid: f.get(f"/players/{tid}/profile", f"profiles/{tid}.json") for tid in ids}
     write_manifest(folder, base_url)
-    return Profiles(folder, bodies, {"requests": f.requests, "reused_from_cache": f.reused})
+    return Profiles(day, folder, bodies, {"requests": f.requests, "reused_from_cache": f.reused})
 
 
 def parse_profile(body: dict) -> dict[str, Any]:
@@ -130,6 +147,9 @@ def load_profiles(session: Session, profiles: Profiles) -> dict[str, Any]:
             # No contract listed (e.g. some loans): the stored row, if any, is kept.
             skip("no_contract_expiry", tid)
             continue
+        if row["signed_on"] and row["signed_on"] > profiles.day:
+            skip("signed_after_fetch_day", f"{tid}: {row['signed_on']}")
+            continue
         rows.append({"player_id": pid, "source": SOURCE, **row})
 
     snapshot = session.scalar(
@@ -161,6 +181,18 @@ def load_profiles(session: Session, profiles: Profiles) -> dict[str, Any]:
         if rows
         else 0
     )
+    history = [{**r, "captured_on": profiles.day} for r in rows]
+    snapshots_written = (
+        upsert_changed(
+            session,
+            PlayerContractSnapshot,
+            history,
+            "uq_player_contract_snapshots_player_source_day",
+            ("player_id", "source", "captured_on"),
+        )
+        if history
+        else 0
+    )
     for reason, items in examples.items():
         log.warning("skipped %s: %d, e.g. %s", reason, len(items), "; ".join(items[:5]))
     return {
@@ -169,6 +201,7 @@ def load_profiles(session: Session, profiles: Profiles) -> dict[str, Any]:
         "profiles": sum(1 for b in profiles.bodies.values() if b is not None),
         "contracts_seen": len(rows),
         "contracts_written": written,
+        "contract_snapshots_written": snapshots_written,
         "with_signing_date": sum(1 for r in rows if r["signed_on"]),
         "skipped": dict(skipped),
     }
@@ -178,12 +211,25 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--refresh", action="store_true", help="fetch today's responses again")
     parser.add_argument("--delay", type=float, default=DEFAULT_DELAY, help="seconds per request")
+    parser.add_argument(
+        "--from-cache",
+        type=date.fromisoformat,
+        metavar="YYYY-MM-DD",
+        help="reload that day's cached responses; makes no requests",
+    )
     args = parser.parse_args()
+    if args.from_cache and args.refresh:
+        parser.error("--from-cache and --refresh can't be combined")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     with SessionLocal() as session:
         profiles = fetch_profiles(
-            session, base_url=settings.transfermarkt_api_url, refresh=args.refresh, delay=args.delay
+            session,
+            base_url=settings.transfermarkt_api_url,
+            today=args.from_cache,
+            refresh=args.refresh,
+            delay=args.delay,
+            transport=httpx.MockTransport(refuse) if args.from_cache else None,
         )
     with SessionLocal() as session, session.begin():
         summary = load_profiles(session, profiles)

@@ -9,6 +9,7 @@
     - Local hosts only (`TRANSFERMARKT_API_URL`, default `http://127.0.0.1:8100`).
     - Runs as a scheduled job only: never import it from a router or call the API from a web request (`test_no_web_route_imports_the_job` checks).
     - **Profiles** (`app.ingest.transfermarkt_profiles`, monthly): contract expiry plus `joined_on`, `renewed_on` and `signed_on` (the later of the two) for every linked player. The frozen bulk load never overwrites these contracts.
+    - Each run also appends a dated copy of every contract to `player_contract_snapshots` (`captured_on` = fetch day, never overwritten). Run it every month: history can't be filled in after the fact. `--from-cache DAY` reloads a cached day with no requests.
 - Market values are EUR as published, never converted or estimated. Show a value's date wherever it's shown.
 - **Not available from any allowed source:** progressive passes and carries, pressures, duels, aerials, shot-stopping quality (post-shot xG). Don't add a source for them without checking its terms.
 
@@ -72,8 +73,8 @@
 ## Valuation features (`app/valuation/features.py`)
 
 - One row per player per feature season (from 2022-23, ≥ 270 minutes). Snapshot D = 30 June after the season. The target is the latest value in (D − 60 days, D].
-- Every query is bounded by D. Previous value: the latest on or before D of the season before. Contract: only when the current contract was signed on or before D (`player_contracts.signed_on`); a later renewal can only make it missing.
-- Only birth date and position are static, and they're listed in `STATIC` with the reason. `test_valuation_features.py` fails if anything else uses data after D. Keep that test passing for every new feature.
+- Every query is bounded by D. Previous value: the latest on or before D of the season before. Contract: the latest `player_contract_snapshots` capture on or before D. Never read `player_contracts` (the current contract) in features: whether it was signed before D depends on renewals and transfers after D, so even its missing values leak. History starts 2026-11-30, so contract features are missing for every season until a snapshot date passes with captures before it (2027-06-30 is the first).
+- Only birth date and position are static, and they're listed in `STATIC` with the reason. `test_valuation_features.py` fails if anything else uses data after D, including whether a value is missing. Keep that test passing for every new feature.
 - Needs `npm run api:ingest:history -- --seasons 5`, because 2021-22 supplies 2022-23's `minutes_prev`.
 
 ## Valuation models (`app/valuation/train.py`, `predict.py`)
