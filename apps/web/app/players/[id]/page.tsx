@@ -10,10 +10,25 @@ import { SiteHeader } from "@/components/site-header";
 import { EmptySlot } from "@/components/ui/empty-slot";
 import { NotAvailable } from "@/components/ui/not-available";
 import { PercentileBar } from "@/components/ui/percentile-bar";
-import { formatMinutes, formatNumber, formatPer90 } from "@/lib/format";
+import {
+  formatDate,
+  formatMarketValue,
+  formatMarketValueDelta,
+  formatMinutes,
+  formatNumber,
+  formatPer90,
+  formatPercent,
+} from "@/lib/format";
 import { getClubs, getPlayer } from "@/lib/api";
 import { formatSeason } from "@/lib/season";
-import { POSITION_LABELS, POSITION_NAMES } from "@/lib/types";
+import {
+  POSITION_LABELS,
+  POSITION_NAMES,
+  type MarketValue,
+  type Position,
+  type Valuation,
+  type ValuationUnavailableReason,
+} from "@/lib/types";
 
 export async function generateMetadata({
   params,
@@ -34,6 +49,146 @@ function Fact({ label, children, sub }: { label: string; children: ReactNode; su
   );
 }
 
+const NO_ESTIMATE: Record<ValuationUnavailableReason, (season: string) => string> = {
+  no_active_model: () => "No valuation model has passed its tests yet, so there's no estimate.",
+  under_270_minutes: (season) =>
+    `No estimate: the model needs at least 270 league minutes in ${season}, and this player had fewer.`,
+  no_completed_season: (season) =>
+    `No estimate: the model needs a ${season} Premier League season, and this player didn't play one.`,
+  no_market_value: () =>
+    "No estimate: there's no Transfermarkt value to compare the model with for this player.",
+};
+
+/** The valuation model's stored estimate beside the Transfermarkt value. Every number comes from the API. */
+function hasEstimate(v: Valuation): boolean {
+  return v.unavailable_reason === null && v.predicted_value_eur !== null;
+}
+
+/** "typically 21% off for 38 league forwards", from the model's stored test metrics. */
+function TypicalError({ v, poolName }: { v: Valuation; poolName: string }) {
+  if (v.typical_error === null || v.typical_error_rows === null) return null;
+  return (
+    <>
+      typically <span className="num">{formatPercent(v.typical_error, 0)}</span> off for{" "}
+      <span className="num">{formatNumber(v.typical_error_rows)}</span> league {poolName}
+    </>
+  );
+}
+
+function PredictedValue({
+  valuation: v,
+  statsOnly: s,
+  marketValue,
+  position,
+}: {
+  valuation: Valuation;
+  statsOnly: Valuation;
+  marketValue: MarketValue | null;
+  position: Position;
+}) {
+  const season = v.feature_season ? formatSeason(v.feature_season) : null;
+  const poolName = POSITION_LABELS[position].toLowerCase();
+  const headline = hasEstimate(v);
+  const statsLine = hasEstimate(s);
+
+  return (
+    <section className="panel" data-slot="predicted-value" aria-labelledby="predicted-value-heading">
+      <div className="panel-header items-center">
+        <h2 id="predicted-value-heading" className="font-semibold">
+          Predicted value
+        </h2>
+        <span className="tag">Estimate</span>
+      </div>
+      {headline ? (
+        // Three across only when the panel is wide enough: full width below md, half width from lg.
+        <dl className="facts grid-cols-1 rounded-none border-0 border-b border-border sm:grid-cols-3 md:grid-cols-1 lg:grid-cols-3">
+          <Fact label="Transfermarkt" sub={`as of ${formatDate(v.current_valued_on)}`}>
+            {formatMarketValue(v.current_value_eur)}
+          </Fact>
+          <Fact label="Model" sub={`for ${formatDate(v.estimate_for)}`}>
+            {formatMarketValue(v.predicted_value_eur)}
+          </Fact>
+          <Fact label="Gap" sub="model − Transfermarkt">
+            {formatMarketValueDelta(v.gap_eur)}
+          </Fact>
+        </dl>
+      ) : (
+        <dl className="facts grid-cols-1 rounded-none border-0 border-b border-border">
+          <Fact
+            label="Transfermarkt"
+            sub={marketValue ? `as of ${formatDate(marketValue.valued_on)}` : undefined}
+          >
+            {marketValue ? formatMarketValue(marketValue.value_eur) : <NotAvailable />}
+          </Fact>
+        </dl>
+      )}
+      {statsLine ? (
+        <p className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-border px-4 py-3 text-sm text-fg-muted">
+          <span className="eyebrow">Stats only</span>
+          <span className="num text-base font-semibold text-fg">
+            {formatMarketValue(s.predicted_value_eur)}
+          </span>
+          <span>
+            gap <span className="num font-semibold text-fg">{formatMarketValueDelta(s.gap_eur)}</span>
+          </span>
+        </p>
+      ) : null}
+      <div className="flex flex-col gap-2 p-4 text-sm text-fg-muted">
+        <p className="text-fg">
+          All of these are estimates of market value, not transfer fees. Clubs can pay well above
+          or below any of them.
+        </p>
+        {headline ? (
+          <>
+            <p>
+              The model estimate comes from this player&apos;s {season} league stats, age, position
+              and Transfermarkt value a year earlier. It&apos;s for {formatDate(v.estimate_for)}, the
+              end of that season, and the Transfermarkt value is from{" "}
+              {formatDate(v.current_valued_on)}, so part of the gap can be the time between them. A
+              positive gap means the model values the player higher than Transfermarkt.
+            </p>
+            {v.typical_error !== null ? (
+              <p>
+                Tested on {season}, a season it wasn&apos;t trained on, the model was{" "}
+                <TypicalError v={v} poolName={poolName} />. It tends to overvalue older players
+                with low values and undervalue young players whose value is rising fast.
+              </p>
+            ) : null}
+            {statsLine ? (
+              <p>
+                The stats-only line leaves out last year&apos;s value: it shows what a player with
+                this age, position and output usually costs, whatever the market already thinks of
+                this player. It&apos;s less accurate
+                {s.typical_error !== null ? (
+                  <>
+                    {" "}
+                    (<TypicalError v={s} poolName={poolName} />)
+                  </>
+                ) : null}
+                , so a gap smaller than that share of the value is mostly noise. When both gaps
+                point the same way, the signal is stronger.
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <p>{NO_ESTIMATE[v.unavailable_reason ?? "no_active_model"](season ?? "the last")}</p>
+        )}
+        {v.model_version ? (
+          <p className="text-xs text-fg-subtle">
+            Model <code className="font-mono">{v.model_version}</code>
+            {statsLine && s.model_version ? (
+              <>
+                {" "}
+                · stats only <code className="font-mono">{s.model_version}</code>
+              </>
+            ) : null}
+          </p>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
 export default function PlayerPage({ params }: PageProps<"/players/[id]">) {
   return (
     <Suspense fallback={<PageLoading label="Loading player…" />}>
@@ -48,7 +203,7 @@ async function PlayerContent({ params }: Pick<PageProps<"/players/[id]">, "param
   const [player, clubs] = await Promise.all([getPlayer(id), getClubs()]);
   if (!player) notFound();
 
-  const { club, totals, percentiles } = player;
+  const { club, totals, percentiles, market_value: marketValue } = player;
   const season = formatSeason(player.season);
   const poolName = POSITION_LABELS[player.position].toLowerCase();
   const moved = player.by_club.length > 1;
@@ -112,12 +267,15 @@ async function PlayerContent({ params }: Pick<PageProps<"/players/[id]">, "param
             <Fact label="League minutes" sub={`${formatNumber(totals.appearances)} appearances`}>
               {formatMinutes(totals.minutes)}
             </Fact>
-            {/* FPL doesn't provide these. Shown as unavailable, never estimated. */}
+            {/* Not loaded for the profile yet. Shown as unavailable, never estimated. */}
             <Fact label="Contract expires">
               <NotAvailable />
             </Fact>
-            <Fact label="Market value">
-              <NotAvailable />
+            <Fact
+              label="Market value"
+              sub={marketValue ? `Transfermarkt, ${formatDate(marketValue.valued_on)}` : undefined}
+            >
+              {marketValue ? formatMarketValue(marketValue.value_eur) : <NotAvailable />}
             </Fact>
           </dl>
 
@@ -237,11 +395,12 @@ async function PlayerContent({ params }: Pick<PageProps<"/players/[id]">, "param
           </section>
 
           <div className="grid gap-4 md:grid-cols-2">
-            {/* TODO: predicted value. Comes from the apps/api valuation model. */}
-            <EmptySlot slot="predicted-value" title="Predicted value">
-              A model estimate of this player&apos;s value will go here, with the reasons behind
-              it.
-            </EmptySlot>
+            <PredictedValue
+              valuation={player.valuation}
+              statsOnly={player.valuation_stats_only}
+              marketValue={marketValue}
+              position={player.position}
+            />
             {/* TODO: similar players. Comes from apps/api; same-position players with a close per-90 profile. */}
             <EmptySlot slot="similar-players" title="Similar players">
               Players in the same position with a similar per-90 profile will be listed here.

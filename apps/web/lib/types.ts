@@ -87,6 +87,38 @@ export type PercentileRow = {
   higher_is_better: boolean;
 };
 
+/** The latest market value the source published (EUR, as given). */
+export type MarketValue = {
+  value_eur: number;
+  valued_on: string;
+  source: string;
+};
+
+export type ValuationUnavailableReason =
+  | "no_active_model"
+  | "under_270_minutes"
+  | "no_completed_season"
+  | "no_market_value";
+
+/** The active valuation model's stored estimate. Mirrors ValuationOut in app/schemas.py. */
+export type Valuation = {
+  model_version: string | null;
+  /** The season whose stats the estimate is built from. */
+  feature_season: string | null;
+  /** The snapshot date the estimate is for. */
+  estimate_for: string | null;
+  /** Median absolute error on the model's test season, for this position (0–1). */
+  typical_error: number | null;
+  typical_error_rows: number | null;
+  predicted_value_eur: number | null;
+  /** The Transfermarkt value the gap is measured against. */
+  current_value_eur: number | null;
+  current_valued_on: string | null;
+  /** Predicted minus current; positive means the model values the player higher. */
+  gap_eur: number | null;
+  unavailable_reason: ValuationUnavailableReason | null;
+};
+
 export type PlayerProfile = {
   id: number;
   name: string;
@@ -105,6 +137,12 @@ export type PlayerProfile = {
     /** null when the player is under min_minutes. */
     rows: PercentileRow[] | null;
   };
+  /** null when no value is linked. */
+  market_value: MarketValue | null;
+  /** Headline estimate: the with_prev model (stats plus last year's value). */
+  valuation: Valuation;
+  /** The no_prev model: stats, age and position only. */
+  valuation_stats_only: Valuation;
 };
 
 export type InFormPlayer = {

@@ -89,6 +89,14 @@ export function formatMarketValue(eur: number | null | undefined): string {
   return `€${formatNumber(eur / 1_000, 0)}k`;
 }
 
+/** Signed market-value gap: 9_600_000 -> "+€9.6m", -450_000 -> "−€450k". */
+export function formatMarketValueDelta(eur: number | null | undefined): string {
+  if (isMissing(eur)) return MISSING;
+  const text = formatMarketValue(Math.abs(eur));
+  if (eur > 0) return `+${text}`;
+  return eur < 0 ? `${MINUS}${text}` : text;
+}
+
 /** Signed difference for comparisons: 0.12 -> "+0.12", -0.12 -> "−0.12". */
 export function formatDelta(value: number | null | undefined, decimals = 2): string {
   if (isMissing(value)) return MISSING;

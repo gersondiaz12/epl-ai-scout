@@ -1,6 +1,7 @@
 from datetime import date
 
 import pytest
+from sqlalchemy import select
 
 from app.ingest.club_reference import PROMOTED
 from app.ingest.fpl import load
@@ -232,3 +233,144 @@ def test_search_rows_carry_totals_across_clubs(search):
 )
 def test_search_rejects_bad_filters(search, params):
     assert search(params).status_code == 422
+
+
+# ---------- Market value and the model estimate on the profile ----------
+
+
+@pytest.fixture
+def valued(session_factory, loaded):
+    """A stored with_prev model, a 2025-26 prediction for Striker, and values."""
+    from datetime import UTC, datetime
+
+    from app.models import (
+        PlayerMarketValue,
+        PlayerSeasonTotals,
+        Season,
+        SourceSnapshot,
+        ValuationModel,
+        ValuationPrediction,
+    )
+
+    with session_factory() as session, session.begin():
+        season = Season(label="2025-26")
+        snap = SourceSnapshot(
+            source="transfermarkt", dataset="test", version="v1", files={},
+            retrieved_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )  # fmt: skip
+        session.add_all([season, snap])
+        session.flush()
+        values = [
+            PlayerMarketValue(
+                player_id=loaded["Striker"], source="transfermarkt", valued_on=day,
+                value_eur=eur, snapshot_id=snap.id,
+            )
+            for day, eur in ((date(2026, 6, 3), 30_000_000), (date(2026, 10, 7), 32_000_000))
+        ]  # fmt: skip
+        session.add_all(values)
+        for name, minutes in (("Striker", 2400), ("Keeper", 100)):
+            session.add(
+                PlayerSeasonTotals(
+                    player_id=loaded[name], season_id=season.id, source="fpl", minutes=minutes,
+                    starts=0, goals=0, assists=0, xg=0, xa=0, xg_conceded=0, saves=0,
+                    goals_conceded=0, clean_sheets=0, penalties_saved=0,
+                )
+            )  # fmt: skip
+        model = ValuationModel(
+            version="with_prev-20261130-abcdef12", variant="with_prev", algorithm="xgboost",
+            library_versions={}, features=[], train_seasons=["2022-23", "2023-24"],
+            validate_seasons=["2024-25"], test_seasons=["2025-26"], snapshot_rule={},
+            data_fingerprint="0" * 64, params={}, search=[], best_iteration=10, seed=0,
+            metrics={"test": {"model": {"by_position": {"FWD": {"n": 38, "mdape": 0.212}}}}},
+            row_counts={}, passed=True, artifact=b"{}", artifact_sha256="1" * 64,
+            is_active=True, trained_at=datetime(2026, 11, 30, tzinfo=UTC),
+        )  # fmt: skip
+        session.add(model)
+        session.flush()
+        session.add(
+            ValuationPrediction(
+                model_id=model.id, player_id=loaded["Striker"], season_id=season.id,
+                snapshot_date=date(2026, 6, 30), split="test", features={},
+                predicted_value_eur=41_600_000, actual_value_id=values[0].id,
+                actual_value_eur=30_000_000, current_value_id=values[1].id,
+                current_value_eur=32_000_000, current_valued_on=date(2026, 10, 7),
+                bargain_eur=9_600_000, bargain_log=0.262,
+            )
+        )  # fmt: skip
+    return loaded
+
+
+def test_profile_without_a_model_says_so(client, loaded):
+    p = client.get(f"/players/{loaded['Striker']}").json()
+    assert p["market_value"] is None
+    for key in ("valuation", "valuation_stats_only"):
+        assert p[key]["unavailable_reason"] == "no_active_model"
+        assert p[key]["predicted_value_eur"] is None
+
+
+def test_profile_shows_the_stored_estimate_and_latest_value(client, valued):
+    p = client.get(f"/players/{valued['Striker']}").json()
+    assert p["market_value"] == {
+        "value_eur": 32_000_000, "valued_on": "2026-10-07", "source": "transfermarkt",
+    }  # fmt: skip
+    assert p["valuation"] == {
+        "model_version": "with_prev-20261130-abcdef12",
+        "feature_season": "2025-26",
+        "estimate_for": "2026-06-30",
+        "typical_error": 0.212,
+        "typical_error_rows": 38,
+        "predicted_value_eur": 41_600_000,
+        "current_value_eur": 32_000_000,
+        "current_valued_on": "2026-10-07",
+        "gap_eur": 9_600_000,
+        "unavailable_reason": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"), [("Keeper", "under_270_minutes"), ("Forward", "no_completed_season")]
+)
+def test_profile_says_why_there_is_no_estimate(client, valued, name, reason):
+    v = client.get(f"/players/{valued[name]}").json()["valuation"]
+    assert v["unavailable_reason"] == reason
+    assert v["model_version"] == "with_prev-20261130-abcdef12"
+    assert v["predicted_value_eur"] is None and v["gap_eur"] is None
+
+
+def test_profile_shows_the_stats_only_model_beside_the_headline(client, session_factory, valued):
+    from datetime import UTC, datetime
+
+    from app.models import Season, ValuationModel, ValuationPrediction
+
+    p = client.get(f"/players/{valued['Striker']}").json()
+    assert p["valuation_stats_only"]["unavailable_reason"] == "no_active_model"
+    with session_factory() as session, session.begin():
+        headline = session.scalar(select(ValuationPrediction))
+        season_id = session.scalar(select(Season.id).where(Season.label == "2025-26"))
+        model = ValuationModel(
+            version="no_prev-20261130-12345678", variant="no_prev", algorithm="xgboost",
+            library_versions={}, features=[], train_seasons=["2022-23", "2023-24"],
+            validate_seasons=["2024-25"], test_seasons=["2025-26"], snapshot_rule={},
+            data_fingerprint="0" * 64, params={}, search=[], best_iteration=10, seed=0,
+            metrics={"test": {"model": {"by_position": {"FWD": {"n": 38, "mdape": 0.308}}}}},
+            row_counts={}, passed=True, artifact=b"{}", artifact_sha256="2" * 64,
+            is_active=True, trained_at=datetime(2026, 11, 30, tzinfo=UTC),
+        )  # fmt: skip
+        session.add(model)
+        session.flush()
+        session.add(
+            ValuationPrediction(
+                model_id=model.id, player_id=valued["Striker"], season_id=season_id,
+                snapshot_date=date(2026, 6, 30), split="test", features={},
+                predicted_value_eur=28_000_000, actual_value_id=headline.actual_value_id,
+                actual_value_eur=30_000_000, current_value_id=headline.current_value_id,
+                current_value_eur=32_000_000, current_valued_on=date(2026, 10, 7),
+                bargain_eur=-4_000_000, bargain_log=-0.134,
+            )
+        )  # fmt: skip
+    p = client.get(f"/players/{valued['Striker']}").json()
+    stats_only = p["valuation_stats_only"]
+    assert stats_only["model_version"] == "no_prev-20261130-12345678"
+    assert (stats_only["predicted_value_eur"], stats_only["gap_eur"]) == (28_000_000, -4_000_000)
+    assert (stats_only["typical_error"], stats_only["typical_error_rows"]) == (0.308, 38)
+    assert p["valuation"]["predicted_value_eur"] == 41_600_000  # the headline is unchanged

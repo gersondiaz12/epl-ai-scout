@@ -1,6 +1,7 @@
 """Response models. apps/web mirrors these in apps/web/lib/types.ts."""
 
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -104,6 +105,35 @@ class Percentiles(BaseModel):
     rows: list[PercentileRow] | None  # null when the player is under min_minutes
 
 
+class MarketValueOut(BaseModel):
+    """The latest market value the source published (EUR, as given)."""
+
+    value_eur: int
+    valued_on: date
+    source: str  # "transfermarkt"
+
+
+class ValuationOut(BaseModel):
+    """The active valuation model's estimate (app/valuation), from one stored
+    prediction row. Every field is null when unavailable_reason is set, except
+    the model fields when a model exists."""
+
+    model_version: str | None
+    feature_season: str | None  # the season whose stats the estimate is built from
+    estimate_for: date | None  # the snapshot date the estimate is for
+    # Median absolute error of the model on its test season, for this position.
+    typical_error: float | None
+    typical_error_rows: int | None  # test-season players of this position
+    predicted_value_eur: int | None
+    current_value_eur: int | None  # the Transfermarkt value the gap is measured against
+    current_valued_on: date | None
+    gap_eur: int | None  # predicted minus current; positive: the model values them higher
+    unavailable_reason: (
+        Literal["no_active_model", "under_270_minutes", "no_completed_season", "no_market_value"]
+        | None
+    )
+
+
 class PlayerOut(BaseModel):
     id: int
     name: str
@@ -117,6 +147,9 @@ class PlayerOut(BaseModel):
     by_club: list[ClubSeasonTotals]
     per90: Per90
     percentiles: Percentiles
+    market_value: MarketValueOut | None  # null when no value is linked
+    valuation: ValuationOut  # headline: the with_prev model
+    valuation_stats_only: ValuationOut  # the no_prev model: stats, age and position only
 
 
 class InFormPlayerOut(BaseModel):
