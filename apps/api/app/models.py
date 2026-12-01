@@ -439,6 +439,30 @@ class PlayerContractSnapshot(Base):
     )
 
 
+class PlayerPosition(Base):
+    """The source's detailed position for a player: main position and the
+    others they're listed at (Transfermarkt profiles). Current only; the
+    snapshot says when it was fetched."""
+
+    __tablename__ = "player_positions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id", ondelete="CASCADE"))
+    source: Mapped[str] = mapped_column(String(32))
+    main_position: Mapped[str] = mapped_column(String(64))  # e.g. "Left-Back"
+    other_positions: Mapped[list] = mapped_column(JSONB)  # e.g. ["Left Midfield"]
+    snapshot_id: Mapped[int] = mapped_column(ForeignKey("source_snapshots.id"))
+    ingested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    snapshot: Mapped[SourceSnapshot] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint("player_id", "source", name="uq_player_positions_player_source"),
+    )
+
+
 class MatchRun(Base):
     """One run of the identity matcher for a source dataset, with its settings and counts."""
 

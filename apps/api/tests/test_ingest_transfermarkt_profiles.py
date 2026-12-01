@@ -23,6 +23,7 @@ from app.models import (
     Player,
     PlayerContract,
     PlayerContractSnapshot,
+    PlayerPosition,
     PlayerSourceId,
     SourceSnapshot,
 )
@@ -32,10 +33,11 @@ from tests import transfermarkt_payload as bulk
 BASE = "http://127.0.0.1:8100"
 
 
-def profile(joined, expires, renewed=None, retired=False):
+def profile(joined, expires, renewed=None, retired=False, position=None):
     return {
         "id": "x",
         "isRetired": retired,
+        "position": position,
         "club": {
             "id": "11",
             "name": "Arsenal FC",
@@ -47,9 +49,18 @@ def profile(joined, expires, renewed=None, retired=False):
 
 
 PROFILES = {
-    "101": profile("2024-07-04", "2028-06-30"),  # joined, never renewed
-    "102": profile("2020-01-01", "2030-06-30", renewed="2025-09-01"),  # renewed later
-    "104": profile("2023-08-01", None),  # no contract listed
+    "101": profile(  # joined, never renewed
+        "2024-07-04",
+        "2028-06-30",
+        position={"main": "Centre-Forward", "other": ["Second Striker", "Centre-Forward"]},
+    ),
+    "102": profile(  # renewed later
+        "2020-01-01",
+        "2030-06-30",
+        renewed="2025-09-01",
+        position={"main": "Centre-Back", "other": []},
+    ),
+    "104": profile("2023-08-01", None, position={"main": "Left Winger"}),  # no contract
     # 103: 404
 }
 
@@ -122,7 +133,20 @@ def test_load_stores_dated_contracts_and_counts_skips(session_factory, ours, tmp
         "contracts_written": 2,
         "contract_snapshots_written": 2,
         "with_signing_date": 2,
+        "positions_seen": 3,  # 104 has a position but no contract
+        "positions_written": 3,
+        "profiles_without_position": 0,
         "skipped": {"profile_not_found": 1, "no_contract_expiry": 1},
+    }
+    with session_factory() as session:
+        stored = {
+            p.player_id: (p.main_position, p.other_positions)
+            for p in session.scalars(select(PlayerPosition))
+        }
+    assert stored == {
+        ours["Striker"]: ("Centre-Forward", ["Second Striker"]),  # the main isn't repeated
+        ours["Mover"]: ("Centre-Back", []),
+        ours["Forward"]: ("Left Winger", []),
     }
     assert contracts(session_factory) == {
         ours["Striker"]: (date(2028, 6, 30), date(2024, 7, 4), None, date(2024, 7, 4)),
@@ -140,6 +164,7 @@ def test_rerun_same_day_makes_no_requests_and_writes_nothing(session_factory, ou
     summary = run(session_factory, tmp_path, api)
     assert api.calls == [] and summary["contracts_written"] == 0
     assert summary["contract_snapshots_written"] == 0
+    assert summary["positions_written"] == 0
 
 
 def history(session_factory):
@@ -152,11 +177,12 @@ def history(session_factory):
 
 def test_each_day_adds_a_dated_capture_and_keeps_earlier_ones(session_factory, ours, tmp_path):
     run(session_factory, tmp_path, FakeApi())
+    saved = PROFILES["101"]
     PROFILES["101"] = profile("2024-07-04", "2031-06-30", renewed="2026-12-01")
     try:
         summary = run(session_factory, tmp_path, FakeApi(), day=date(2026, 12, 22))
     finally:
-        PROFILES["101"] = profile("2024-07-04", "2028-06-30")
+        PROFILES["101"] = saved
     assert summary["contract_snapshots_written"] == 2
     s, m = ours["Striker"], ours["Mover"]
     assert history(session_factory) == [

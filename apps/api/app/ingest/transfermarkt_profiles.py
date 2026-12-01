@@ -17,7 +17,9 @@ joined and renewed, so the valuation features can tell whether the expiry was
 already known at a past snapshot date. Only a changed value rewrites a row,
 and the frozen bulk load never overwrites a contract written here.
 
-Each run also appends the contracts to `player_contract_snapshots`, dated with
+Each run also stores every profile's main and other positions in
+`player_positions` (current only, rewritten only when they change), and
+appends the contracts to `player_contract_snapshots`, dated with
 the day they were fetched and never overwritten, so the contract on record
 at a past date can be read back later. `--from-cache DAY` reloads a day's
 cached responses without any request (it stops if one is missing), so
@@ -43,7 +45,13 @@ from app.config import settings
 from app.db import SessionLocal
 from app.ingest.transfermarkt import LIVE_DATASET, SOURCE, parse_date, upsert_changed
 from app.ingest.transfermarkt_api import DEFAULT_DELAY, Fetcher, check_local, write_manifest
-from app.models import PlayerContract, PlayerContractSnapshot, PlayerSourceId, SourceSnapshot
+from app.models import (
+    PlayerContract,
+    PlayerContractSnapshot,
+    PlayerPosition,
+    PlayerSourceId,
+    SourceSnapshot,
+)
 
 log = logging.getLogger("ingest.transfermarkt_profiles")
 
@@ -115,6 +123,16 @@ def parse_profile(body: dict) -> dict[str, Any]:
     }
 
 
+def parse_position(body: dict) -> dict[str, Any] | None:
+    """Main and other positions as Transfermarkt names them, or None."""
+    pos = body.get("position") or {}
+    main = pos.get("main")
+    if not main:
+        return None
+    others = [o for o in pos.get("other") or [] if o and o != main]
+    return {"main_position": main, "other_positions": others}
+
+
 def load_profiles(session: Session, profiles: Profiles) -> dict[str, Any]:
     manifest = json.loads((profiles.folder / "manifest.json").read_text())
     now = datetime.now(UTC)
@@ -127,6 +145,8 @@ def load_profiles(session: Session, profiles: Profiles) -> dict[str, Any]:
         examples.setdefault(reason, []).append(example)
 
     rows = []
+    positions = []
+    no_position = 0
     for tid, body in sorted(profiles.bodies.items()):
         pid = ids.get(tid)
         if pid is None:
@@ -138,6 +158,11 @@ def load_profiles(session: Session, profiles: Profiles) -> dict[str, Any]:
         if body.get("isRetired"):
             skip("retired", tid)
             continue
+        position = parse_position(body)
+        if position is None:
+            no_position += 1
+        else:
+            positions.append({"player_id": pid, "source": SOURCE, **position})
         try:
             row = parse_profile(body)
         except ValueError as exc:
@@ -168,7 +193,7 @@ def load_profiles(session: Session, profiles: Profiles) -> dict[str, Any]:
         )
         session.add(snapshot)
         session.flush()
-    for r in rows:
+    for r in (*rows, *positions):
         r.update(snapshot_id=snapshot.id, ingested_at=now)
     written = (
         upsert_changed(
@@ -193,6 +218,17 @@ def load_profiles(session: Session, profiles: Profiles) -> dict[str, Any]:
         if history
         else 0
     )
+    positions_written = (
+        upsert_changed(
+            session,
+            PlayerPosition,
+            positions,
+            "uq_player_positions_player_source",
+            ("player_id", "source"),
+        )
+        if positions
+        else 0
+    )
     for reason, items in examples.items():
         log.warning("skipped %s: %d, e.g. %s", reason, len(items), "; ".join(items[:5]))
     return {
@@ -203,6 +239,9 @@ def load_profiles(session: Session, profiles: Profiles) -> dict[str, Any]:
         "contracts_written": written,
         "contract_snapshots_written": snapshots_written,
         "with_signing_date": sum(1 for r in rows if r["signed_on"]),
+        "positions_seen": len(positions),
+        "positions_written": positions_written,
+        "profiles_without_position": no_position,
         "skipped": dict(skipped),
     }
 

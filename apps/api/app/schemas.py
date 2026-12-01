@@ -1,7 +1,7 @@
 """Response models. apps/web mirrors these in apps/web/lib/types.ts."""
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -248,3 +248,37 @@ class SimilarPlayersOut(BaseModel):
     pool_size: int
     unknown_age_excluded: int  # left out because an age filter was set and the age is unknown
     unavailable_reason: Literal["no_build", "goalkeeper", "under_min_minutes"] | None
+
+
+class ClubRefShort(BaseModel):
+    slug: str
+    name: str
+
+
+class NeedComponentOut(BaseModel):
+    score: float | None  # 0-1; 1 = greatest need. None: not scored for this slot
+    weight: float  # from app/engines/config.py NEED_WEIGHTS; 0 when not scored
+    missing: str | None  # why the score is the neutral 0.5, when data is missing
+    finding: str  # the raw numbers below, in words
+    raw: dict[str, Any]  # the exact numbers the score was computed from
+
+
+class NeedOut(BaseModel):
+    slot: str  # GK, CB, LB, RB, DM, CM, AM, LW, RW, ST
+    label: str
+    rank: int
+    score: float  # weighted mean of the component scores
+    severity: Literal["high", "medium", "low", "none"]
+    findings: list[str]  # biggest contribution first
+    components: dict[str, NeedComponentOut]
+
+
+class ClubNeedsOut(BaseModel):
+    club: ClubRefShort
+    as_of: date  # ages and contract expiry are measured on this date
+    season: str
+    config_version: str
+    weights: dict[str, float]
+    inputs: dict[str, date | None]  # when positions and contracts were fetched
+    unslotted: dict[str, int]  # squad players with no detailed position, by FPL group
+    needs: list[NeedOut]  # most needed first

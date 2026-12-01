@@ -268,3 +268,39 @@ export type SimilarPlayers = {
   unknown_age_excluded: number;
   unavailable_reason: "no_build" | "goalkeeper" | "under_min_minutes" | null;
 };
+
+/** One component of a squad need. Mirrors NeedComponentOut in app/schemas.py. */
+export type NeedComponent = {
+  /** 0–1; 1 = greatest need. null: not scored for this slot (weight 0). */
+  score: number | null;
+  weight: number;
+  /** Why the score is the neutral 0.5, when data is missing. */
+  missing: string | null;
+  /** The raw numbers below, in words. */
+  finding: string;
+  raw: Record<string, unknown>;
+};
+
+export type Need = {
+  slot: "GK" | "CB" | "LB" | "RB" | "DM" | "CM" | "AM" | "LW" | "RW" | "ST";
+  label: string;
+  rank: number;
+  score: number;
+  severity: "high" | "medium" | "low" | "none";
+  /** Biggest contribution first. */
+  findings: string[];
+  components: Record<"depth" | "age" | "concentration" | "contract" | "incumbent_quality", NeedComponent>;
+};
+
+export type ClubNeeds = {
+  club: { slug: string; name: string };
+  as_of: string;
+  season: string;
+  config_version: string;
+  weights: Record<string, number>;
+  inputs: Record<string, string | null>;
+  /** Squad players with no detailed position, by FPL group. */
+  unslotted: Record<string, number>;
+  /** Most needed first. */
+  needs: Need[];
+};

@@ -97,6 +97,21 @@
 - **Search:** exact Euclidean search (`<->`) with a btree index on (version, position). No ANN index below about 10k vectors per build: HNSW is approximate and loses recall under filters.
 - **Checks:** run `npm run api:similarity:evaluate` after changing anything above. DEF and MID need a role-agreement lift of at least 1.5.
 
+## Engines (`app/engines/`)
+
+- **Slots:** 10 slots from Transfermarkt positions (`player_positions`, filled by the profiles job), mapped in `config.POSITION_SLOT`. Players without a profile are counted as `unslotted`, never guessed.
+- **Code layout:**
+  - every weight and threshold lives only in `config.py`, and `CONFIG_VERSION` is stamped on every response;
+  - formulas live in `components.py`;
+  - the engines are pure functions of an `inputs.League` and never write to the database.
+- **Squad needs** (`needs.py`, `GET /clubs/{slug}/needs`):
+  - five components (depth, age, concentration, contract, incumbent_quality), each 0–1, each with its raw numbers and a finding;
+  - score = weighted mean, then a severity band;
+  - ties break by score, then slot order.
+- **Goalkeepers:** depth counts every keeper in the squad (backups rarely play), minutes concentration isn't scored (score null, weight 0; the need is the weighted mean of the rest), and age risk starts at 34, not 31. All three are set in `config.py` (`DEPTH_COUNTS_UNUSED`, `CONCENTRATION_NOT_SCORED`, `OLD_AGE_BY_SLOT`).
+- **Missing data** scores `NEUTRAL` (0.5) with a `missing` reason. It's never dropped and never scored 0.
+- **Tests:** `tests/test_engine_needs.py` holds a six-club fixture league whose answers are derived by hand in its docstring. Re-derive them before changing a formula or weight.
+
 ## Gotchas
 
 - Settings come from `app/config.py` (pydantic-settings), which loads `apps/api/.env`. Claude can't read or write `.env` files (a deny rule), so never open them.

@@ -6,10 +6,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.engines.inputs import read_league
+from app.engines.needs import club_needs
 from app.metrics import PER90_MIN_MINUTES, per90_values
 from app.models import Club, ClubSeason
 from app.queries import age_on, get_season, row_totals, season_rows
-from app.schemas import ClubOut, ClubSummaryOut, Per90, SquadPlayerOut, TopScorer
+from app.schemas import (
+    ClubNeedsOut,
+    ClubOut,
+    ClubSummaryOut,
+    Per90,
+    SquadPlayerOut,
+    TopScorer,
+)
 
 router = APIRouter(prefix="/clubs", tags=["clubs"])
 
@@ -95,3 +104,24 @@ def get_club(slug: str, session: SessionDep, season: SeasonQuery = None) -> Club
             for r in sorted(rows, key=lambda r: (-r.minutes, r.player.name))
         ],
     )
+
+
+@router.get("/{slug}/needs")
+def get_club_needs(
+    slug: str,
+    session: SessionDep,
+    as_of: Annotated[
+        date | None, Query(description="Date for ages and contract expiry. Default: today.")
+    ] = None,
+) -> ClubNeedsOut:
+    """The club's 10 position slots, most needed first, each with its score,
+    severity, findings and every component's raw numbers (app.engines.needs)."""
+    s = get_season(session, None)
+    club = session.scalar(
+        select(Club)
+        .join(ClubSeason, ClubSeason.club_id == Club.id)
+        .where(Club.slug == slug, ClubSeason.season_id == s.id)
+    )
+    if club is None:
+        raise HTTPException(404, f"Club {slug!r} not found in {s.label}")
+    return ClubNeedsOut(**club_needs(read_league(session), club.id, as_of or date.today()))
