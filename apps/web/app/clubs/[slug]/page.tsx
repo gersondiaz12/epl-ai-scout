@@ -82,6 +82,12 @@ async function ClubContent({ params }: Pick<PageProps<"/clubs/[slug]">, "params"
             </div>
           </header>
 
+          <p>
+            <Link href={`/clubs/${club.slug}/needs`} className="link text-sm font-medium">
+              Squad needs and ranked targets →
+            </Link>
+          </p>
+
           <SquadTable players={club.squad} clubName={club.name} season={club.season} />
 
           <div className="flex flex-col gap-2">

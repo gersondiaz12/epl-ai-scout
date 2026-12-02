@@ -2,6 +2,8 @@ import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import type {
   ClubDetail,
+  ClubNeeds,
+  ClubTargets,
   ClubSummary,
   InForm,
   PlayerProfile,
@@ -12,7 +14,7 @@ import type {
   Season,
   SimilarPlayers,
 } from "./types";
-import { SEARCH_LIMIT } from "./types";
+import { SEARCH_LIMIT, SLOTS } from "./types";
 
 /**
  * Reads football data from apps/api. Server-only: the API URL never reaches
@@ -75,6 +77,29 @@ export async function getSimilarPlayers(id: string, limit = 5): Promise<SimilarP
   cacheTag("football");
   if (!/^\d+$/.test(id)) return null;
   return get<SimilarPlayers>(`/players/${id}/similar?limit=${limit}`);
+}
+
+/** The club's 10 position slots, most needed first, scored by the API's needs engine. */
+export async function getClubNeeds(slug: string): Promise<ClubNeeds | null> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("football");
+  return get<ClubNeeds>(`/clubs/${encodeURIComponent(slug)}/needs`);
+}
+
+/** League players ranked for one of the club's needs, best first, ranked by the API. */
+export async function getClubTargets(
+  slug: string,
+  slot: string,
+  limit = 20,
+): Promise<ClubTargets | null> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("football");
+  if (!(SLOTS as readonly string[]).includes(slot)) return null;
+  return get<ClubTargets>(
+    `/clubs/${encodeURIComponent(slug)}/needs/${slot}/targets?limit=${limit}`,
+  );
 }
 
 /** The league's players ranked by FPL form (top 50), ranked by the API. */

@@ -9,6 +9,8 @@ type Club = Pick<ClubRef, "slug" | "name" | "short_name">;
 type ClubSwitcherProps = {
   clubs: Club[];
   current: Club;
+  /** Path after /clubs/{slug}, so switching club keeps the view (e.g. "/needs"). */
+  suffix?: string;
 };
 
 /**
@@ -16,7 +18,7 @@ type ClubSwitcherProps = {
  * hydration; JS adds close-on-outside-click and Escape.
  * Render with key={current.slug} so it resets closed after each switch.
  */
-export function ClubSwitcher({ clubs, current }: ClubSwitcherProps) {
+export function ClubSwitcher({ clubs, current, suffix = "" }: ClubSwitcherProps) {
   const ref = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
@@ -57,7 +59,7 @@ export function ClubSwitcher({ clubs, current }: ClubSwitcherProps) {
           {clubs.map((club) => (
             <li key={club.slug}>
               <Link
-                href={`/clubs/${club.slug}`}
+                href={`/clubs/${club.slug}${suffix}`}
                 className="menu__item"
                 aria-current={club.slug === current.slug ? "page" : undefined}
                 onClick={() => {

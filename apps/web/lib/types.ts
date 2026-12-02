@@ -281,8 +281,11 @@ export type NeedComponent = {
   raw: Record<string, unknown>;
 };
 
+/** The needs engine's position slots, in its order. Mirrors config.SLOTS. */
+export const SLOTS = ["GK", "CB", "LB", "RB", "DM", "CM", "AM", "LW", "RW", "ST"] as const;
+
 export type Need = {
-  slot: "GK" | "CB" | "LB" | "RB" | "DM" | "CM" | "AM" | "LW" | "RW" | "ST";
+  slot: (typeof SLOTS)[number];
   label: string;
   rank: number;
   score: number;
