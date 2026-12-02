@@ -313,8 +313,12 @@ export type TargetComponent = {
   /** 0–1; 1 = best fit. */
   score: number;
   weight: number;
+  /** weight × score ÷ total weight: the contributions add up to the candidate's score. */
+  contribution: number;
   /** Why the score is the neutral 0.5, when data is missing. */
   missing: string | null;
+  /** The raw numbers, in words. */
+  reason: string;
   raw: Record<string, unknown>;
 };
 
@@ -327,6 +331,8 @@ export type Target = {
   /** League minutes this season. */
   minutes: number;
   score: number;
+  /** Gap to the candidate above, or the tie-break that placed them. */
+  ranking_note: string | null;
   components: Record<"position_fit" | "performance" | "style" | "age_fit" | "value_gap", TargetComponent>;
 };
 

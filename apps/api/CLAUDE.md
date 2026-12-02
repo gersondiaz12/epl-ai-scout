@@ -116,6 +116,7 @@
   - five components (position_fit, performance, style, age_fit, value_gap), weighted by `TARGET_WEIGHTS`;
   - ties break by score, then performance, then minutes (all descending), then player id;
   - the club's own players are never candidates; they're counted under `excluded`;
+  - each component also has a `contribution` (the contributions add up to the score) and a `reason`. Each candidate has a `ranking_note` with the gap to the one above, or the tie-break that placed them. Reasons are built only from the raw numbers, in `reasons.py`;
   - style compares a candidate with the players the club "succeeds with", using the same similarity score as `GET /players/{id}/similar` (`app.similarity.vectors.similarity`). "Succeeds with" means a club player with a style vector who scores at least the 60th percentile on their own main position's metrics, with at least half the club's match minutes. Players in the need's slot are used first, then its FPL group.
 - **Missing data** scores `NEUTRAL` (0.5) with a `missing` reason. It's never dropped and never scored 0.
 - **Tests:** `tests/test_engine_needs.py` and `tests/test_engine_targets.py` hold a six-club fixture league whose answers are derived by hand in their docstrings. Re-derive them before changing a formula or weight.

@@ -50,6 +50,7 @@ from app.engines.config import (
 from app.engines.inputs import League, PlayerIn
 from app.engines.needs import club_needs
 from app.engines.performance import incumbent_level, slot_performance
+from app.engines.reasons import explain, ranking_notes
 from app.queries import age_on
 from app.similarity.vectors import similarity
 
@@ -111,6 +112,7 @@ def style_component(league: League, cand: PlayerIn, successful: list[dict]) -> d
             {
                 "player_id": s["player_id"],
                 "name": s["name"],
+                "main_slot": s["main_slot"],
                 "distance": round(d, 4),
                 "similarity": round(similarity(d, pool), 1),
                 "pool_size": len(pool),
@@ -192,9 +194,13 @@ def club_targets(
                     "saturation": round(VALUE_GAP_SATURATION, DECIMALS),
                 },
             }
+        total_weight = sum(TARGET_WEIGHTS.values())
         for name, comp in comps.items():
             comp["weight"] = TARGET_WEIGHTS[name]
             comp.setdefault("missing", None)
+            # Its share of the score: the contributions add up to it.
+            comp["contribution"] = c.rounded(comp["weight"] * comp["score"] / total_weight)
+        explain(comps, slot, league.clubs[club_id][1])
         score = c.combine({k: v["score"] for k, v in comps.items()}, TARGET_WEIGHTS)
         slug, club_name = league.clubs[p.club_id]
         ranked.append(
@@ -218,6 +224,7 @@ def club_targets(
     )
     for i, r in enumerate(ranked, 1):
         r["rank"] = i
+    ranking_notes(ranked)
 
     need = next(n for n in club_needs(league, club_id, as_of)["needs"] if n["slot"] == slot)
     slug, name = league.clubs[club_id]

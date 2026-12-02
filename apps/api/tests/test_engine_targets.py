@@ -37,7 +37,9 @@ LN2 = math.log(2)
 
 
 def value(bargain_log):
-    return ValueIn("with_prev-test", 1, 1, date(2026, 10, 7), bargain_log)
+    """A Transfermarkt value of 10m and the model estimate that gives this gap."""
+    predicted = round(10_000_000 * math.exp(bargain_log))
+    return ValueIn("with_prev-test", predicted, 10_000_000, date(2026, 10, 7), bargain_log)
 
 
 def target_league():
@@ -221,9 +223,13 @@ def test_style_compares_with_players_the_club_succeeds_with():
     by_name = {r["name"]: r["components"]["style"] for r in out["candidates"]}
     assert by_name["Star"]["score"] == 0.75 and by_name["Bargain"]["score"] == 0.25
     assert by_name["Star"]["raw"]["compared_with"][0] == {
-        "player_id": rbs[0], "name": f"Thinfold RB {rbs[0]}", "distance": 1.0,
-        "similarity": 75.0, "pool_size": 2,
+        "player_id": rbs[0], "name": f"Thinfold RB {rbs[0]}", "main_slot": "RB",
+        "distance": 1.0, "similarity": 75.0, "pool_size": 2,
     }  # fmt: skip
+    assert by_name["Star"]["reason"] == (
+        f"Closest in style to Thinfold RB {rbs[0]} (right-back), whom Thinfold does well "
+        "with: similarity 75 of 100."
+    )
     assert by_name["Utility"]["missing"] == "no_style_vector"
 
 
@@ -286,3 +292,51 @@ def test_success_is_judged_on_the_players_own_position():
         {"player_id": lw, "name": f"Thinfold LW {lw}", "main_slot": "LW", "performance": 95.8,
          "minutes_at_club": 900},
     ]  # fmt: skip
+
+
+# ---------- Reasons, contributions, ranking notes ----------
+
+
+def test_every_component_says_why_it_scored_as_it_did():
+    star = next(r for r in ranking()["candidates"] if r["name"] == "Star")
+    assert {k: v["reason"] for k, v in star["components"].items()} == {
+        "position_fit": "Main position is left-back.",
+        "performance": (
+            "96th percentile per 90 among league left-back players, against Thinfold's "
+            "left-back players at the 46th: +50 points."
+        ),
+        "style": (
+            "Thinfold has no player who meets the style bar (60th percentile in their own "
+            "position with half the club's minutes): scored neutral (0.5)."
+        ),
+        "age_fit": "Age 29: past 27; fit falls to 0 at 33.",
+        "value_gap": "Model estimate €5.0m against Transfermarkt €10.0m (7 Oct 2026): 50% below.",
+    }
+    utility = next(r for r in ranking()["candidates"] if r["name"] == "Utility")
+    assert utility["components"]["position_fit"]["reason"] == (
+        "Plays left-back as another position (main: centre-back), so fit is 0.5."
+    )
+    assert utility["components"]["value_gap"]["reason"].startswith("No model estimate")
+
+
+def test_contributions_add_up_to_the_score():
+    for r in ranking()["candidates"]:
+        comps = r["components"]
+        total = sum(config.TARGET_WEIGHTS.values())
+        for v in comps.values():
+            assert v["contribution"] == round(v["weight"] * v["score"] / total, config.DECIMALS)
+        assert abs(sum(v["contribution"] for v in comps.values()) - r["score"]) < 1e-5
+
+
+def test_ranking_notes_explain_each_place():
+    out = ranking()
+    notes = {r["rank"]: r["ranking_note"] for r in out["candidates"]}
+    assert notes[1] == "0.050 ahead of #2 Star."
+    assert notes[2] == "0.050 behind #1 Bargain."
+    assert notes[3] == "0.025 behind #2 Star."
+    third, fourth = out["candidates"][2], out["candidates"][3]
+    assert notes[4] == (
+        f"Level with #3 {third['name']} on score; placed below by player id "
+        f"({fourth['player_id']} against {third['player_id']})."
+    )
+    assert notes[13] == f"0.100 behind #12 {out['candidates'][11]['name']}."

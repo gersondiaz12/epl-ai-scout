@@ -15,12 +15,12 @@ import type { Target } from "@/lib/types";
 
 type ComponentKey = keyof Target["components"];
 
-const COLUMNS: { key: ComponentKey; label: string; title: string }[] = [
-  { key: "position_fit", label: "Fit", title: "Position fit" },
-  { key: "performance", label: "Perf", title: "Performance against the club's incumbents" },
-  { key: "style", label: "Style", title: "Style similarity to players the club does well with" },
-  { key: "age_fit", label: "Age", title: "Age fit" },
-  { key: "value_gap", label: "Value", title: "Predicted value against Transfermarkt value" },
+const COLUMNS: { key: ComponentKey; title: string; long: string }[] = [
+  { key: "position_fit", title: "Position", long: "Position fit" },
+  { key: "performance", title: "Performance", long: "Performance against the club's incumbents" },
+  { key: "style", title: "Style", long: "Style similarity to players the club does well with" },
+  { key: "age_fit", title: "Age", long: "Age fit" },
+  { key: "value_gap", title: "Value", long: "Predicted value against Transfermarkt value" },
 ];
 
 const EXCLUDED_LABELS: Record<string, string> = {
@@ -47,19 +47,76 @@ export default function TargetsPage({ params }: PageProps<"/clubs/[slug]/needs/[
   );
 }
 
-function ComponentCell({ target, k }: { target: Target; k: ComponentKey }) {
-  const c = target.components[k];
-  const raw = c.raw as Record<string, number | null | undefined>;
+function CandidateCard({ target: r, weights }: { target: Target; weights: Record<string, number> }) {
+  const headingId = `candidate-${r.player_id}`;
   return (
-    <>
-      <td className="num" title={c.missing ? `No data (${c.missing}): scored neutral` : undefined}>
-        {formatNumber(c.score, 2)}
-        {c.missing ? <span className="text-fg-subtle">*</span> : null}
-      </td>
-      {k === "performance" ? (
-        <td className="num text-fg-muted">{formatNumber(raw.candidate, 0)}</td>
-      ) : null}
-    </>
+    <li>
+      <article className="panel" aria-labelledby={headingId}>
+        <div className="panel-header flex-wrap items-start">
+          <div className="flex min-w-0 items-baseline gap-3">
+            <span className="num text-lg font-semibold text-fg-subtle">{formatNumber(r.rank)}</span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <h3 id={headingId} className="font-semibold">
+                <Link href={`/players/${r.player_id}`} className="link-quiet">
+                  {r.name}
+                </Link>
+              </h3>
+              <p className="cluster text-xs text-fg-muted [--cluster-gap:0.375rem]">
+                <Link href={`/clubs/${r.club.slug}`} className="link-quiet">
+                  {r.club.name}
+                </Link>
+                <span aria-hidden="true">·</span>
+                <span>Age {r.age === null ? <NotAvailable /> : formatNumber(r.age)}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  <span className="num">{formatMinutes(r.minutes)}</span> league mins this season
+                </span>
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-col items-end gap-1 text-right">
+            <span className="text-xs text-fg-muted">
+              Score <span className="num text-lg font-semibold text-fg">{formatNumber(r.score, 2)}</span>
+            </span>
+            {r.ranking_note ? (
+              <span className="max-w-xs text-xs text-fg-muted">{r.ranking_note}</span>
+            ) : null}
+          </div>
+        </div>
+        <dl className="grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-5">
+          {COLUMNS.map((col) => {
+            const c = r.components[col.key];
+            return (
+              <div
+                key={col.key}
+                className="flex flex-col gap-1.5 bg-surface p-3 sm:last:col-span-2 xl:last:col-span-1"
+              >
+                <dt className="flex items-baseline justify-between gap-2">
+                  <span className="eyebrow">{col.title}</span>
+                  <span className="text-2xs text-fg-subtle">
+                    weight {formatPercent(weights[col.key], 0)}
+                  </span>
+                </dt>
+                <dd className="flex items-baseline justify-between gap-2">
+                  <span className="num text-base font-semibold">
+                    {formatNumber(c.score, 2)}
+                    {c.missing ? (
+                      <span className="tag ml-2 font-normal" title={c.missing}>
+                        No data
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="text-xs text-fg-muted">
+                    adds <span className="num text-fg">{formatNumber(c.contribution, 3)}</span>
+                  </span>
+                </dd>
+                <dd className="text-xs leading-relaxed text-fg-muted">{c.reason}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      </article>
+    </li>
   );
 }
 
@@ -117,93 +174,19 @@ async function TargetsContent({ params }: Pick<PageProps<"/clubs/[slug]/needs/[s
           </header>
 
           <div className="chart-block">
-            <section className="panel" aria-labelledby="targets-heading">
-              <div className="panel-header flex-wrap items-center">
+            <section className="flex flex-col gap-3" aria-labelledby="targets-heading">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h2 id="targets-heading" className="font-semibold">
                   {formatNumber(t.candidates.length)} of {formatNumber(t.candidates_total)}{" "}
-                  candidates
+                  candidates, best first
                 </h2>
                 <p className="text-xs text-fg-muted">As of {formatDate(t.as_of)}</p>
               </div>
-              <div className="table-scroll table-scroll--sticky-header rounded-t-none border-0">
-                <table className="data-table">
-                  <caption className="sr-only">
-                    League players ranked for {club.name}&apos;s {label} need, best first, with
-                    each component score.
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col" className="num">
-                        #
-                      </th>
-                      <th scope="col" className="col-sticky">
-                        Player
-                      </th>
-                      <th scope="col">Club</th>
-                      <th scope="col" className="num">
-                        Age
-                      </th>
-                      <th scope="col" className="num" title="League minutes this season">
-                        Mins
-                      </th>
-                      <th scope="col" className="num" title="Weighted mean of the components">
-                        Score
-                      </th>
-                      {COLUMNS.flatMap((col) => [
-                        <th
-                          key={col.key}
-                          scope="col"
-                          className="num"
-                          title={`${col.title} (weight ${formatPercent(t.weights[col.key], 0)})`}
-                        >
-                          {col.label}
-                        </th>,
-                        ...(col.key === "performance"
-                          ? [
-                              <th
-                                key="pctl"
-                                scope="col"
-                                className="num"
-                                title="The candidate's per-90 percentile in this position"
-                              >
-                                Pctl
-                              </th>,
-                            ]
-                          : []),
-                      ])}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {t.candidates.map((r) => (
-                      <tr key={r.player_id}>
-                        <td className="num text-fg-subtle">{formatNumber(r.rank)}</td>
-                        <th scope="row" className="col-sticky font-medium">
-                          <Link
-                            href={`/players/${r.player_id}`}
-                            className="link-quiet block max-w-[9.5rem] truncate sm:max-w-none"
-                            title={r.name}
-                          >
-                            {r.name}
-                          </Link>
-                        </th>
-                        <td>
-                          <Link href={`/clubs/${r.club.slug}`} className="link-quiet">
-                            {r.club.name}
-                          </Link>
-                        </td>
-                        <td className="num">
-                          {r.age === null ? <NotAvailable /> : formatNumber(r.age)}
-                        </td>
-                        <td className="num">{formatMinutes(r.minutes)}</td>
-                        <td className="num font-semibold">{formatNumber(r.score, 2)}</td>
-                        {COLUMNS.map((col) => (
-                          <ComponentCell key={col.key} target={r} k={col.key} />
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ol className="flex flex-col gap-3">
+                {t.candidates.map((r) => (
+                  <CandidateCard key={r.player_id} target={r} weights={t.weights} />
+                ))}
+              </ol>
             </section>
 
             <div className="chart-note flex flex-col gap-2">
@@ -213,7 +196,7 @@ async function TargetsContent({ params }: Pick<PageProps<"/clubs/[slug]/needs/[s
                 {COLUMNS.map((col, i) => (
                   <span key={col.key}>
                     {i ? ", " : ""}
-                    {col.title[0].toLowerCase() + col.title.slice(1)} (
+                    {col.long[0].toLowerCase() + col.long.slice(1)} (
                     {formatPercent(t.weights[col.key], 0)})
                   </span>
                 ))}
@@ -221,7 +204,7 @@ async function TargetsContent({ params }: Pick<PageProps<"/clubs/[slug]/needs/[s
               </p>
               <p>
                 Performance compares the candidate&apos;s per-90 percentile in the {label} pool
-                (Pctl) with {club.name}&apos;s current {label} players, who average{" "}
+                with {club.name}&apos;s current {label} players, who average{" "}
                 {t.incumbent_level === null ? (
                   "nothing measurable yet"
                 ) : (
@@ -253,7 +236,8 @@ async function TargetsContent({ params }: Pick<PageProps<"/clubs/[slug]/needs/[s
                 )}
               </p>
               <p>
-                * No data for that measure, so it counts as a neutral 0.5.
+                &ldquo;No data&rdquo; means the measure counts as a neutral 0.5. Each measure
+                &ldquo;adds&rdquo; its weighted share; the shares sum to the score.
                 {excluded.length ? (
                   <>
                     {" "}

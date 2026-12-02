@@ -287,7 +287,9 @@ class ClubNeedsOut(BaseModel):
 class TargetComponentOut(BaseModel):
     score: float  # 0-1; 1 = best fit
     weight: float  # from app/engines/config.py TARGET_WEIGHTS
+    contribution: float  # weight * score / total weight; the contributions add up to the score
     missing: str | None  # why the score is the neutral 0.5, when data is missing
+    reason: str  # the raw numbers below, in words
     raw: dict[str, Any]  # the exact numbers the score was computed from
 
 
@@ -299,6 +301,7 @@ class TargetOut(BaseModel):
     age: int | None
     minutes: int  # league minutes this season
     score: float  # weighted mean of the component scores
+    ranking_note: str | None  # gap to the candidate above, or the tie-break that placed them
     components: dict[str, TargetComponentOut]
 
 
