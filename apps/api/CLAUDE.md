@@ -99,11 +99,14 @@
 
 ## Engines (`app/engines/`)
 
+**Rules (approved):**
+- **Deterministic rules only.** No ML, no LLM, no randomness, no hidden scoring. Every component is a documented formula in `components.py`, scaled 0–1, and ties always break by a fixed order.
+- **Every output shows its working.** Each score carries its component scores, the weight applied to each, and the raw inputs it came from, so a total can be recomputed by hand from the response.
+- **Weights change only in `config.py`.** That's where every weight and threshold lives. Change them there, never in engine code, and re-derive the fixture tests. `CONFIG_VERSION` (a hash of the config) is stamped on every response, so a change is visible.
+
+**Details:**
 - **Slots:** 10 slots from Transfermarkt positions (`player_positions`, filled by the profiles job), mapped in `config.POSITION_SLOT`. Players without a profile are counted as `unslotted`, never guessed.
-- **Code layout:**
-  - every weight and threshold lives only in `config.py`, and `CONFIG_VERSION` is stamped on every response;
-  - formulas live in `components.py`;
-  - the engines are pure functions of an `inputs.League` and never write to the database.
+- **Purity:** the engines are pure functions of an `inputs.League` and never write to the database.
 - **Squad needs** (`needs.py`, `GET /clubs/{slug}/needs`):
   - five components (depth, age, concentration, contract, incumbent_quality), each 0–1, each with its raw numbers and a finding;
   - score = weighted mean, then a severity band;
