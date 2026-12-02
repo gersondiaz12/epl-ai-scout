@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from math import sqrt
 
+from app.metrics import percentile
+
 BUILDER_VERSION = "1"
 METRICS = ("xg", "xa", "tackles", "cbi", "recoveries")
 LABELS = {
@@ -81,6 +83,13 @@ def zscores(
         z = 0.0 if sd == 0 else (rate[m] - ref[m]["mean"]) / sd
         out.append(max(-CLIP, min(CLIP, z)) * w)
     return out
+
+
+def similarity(distance: float, pool: list[float]) -> float:
+    """0-100: the share of `pool` (distances from one player to every other
+    vector in their group) further away than `distance`; ties count half.
+    The score the API and the target ranking both use."""
+    return percentile(distance, pool, higher_is_better=False)
 
 
 def fingerprint(inputs: list[PlayerInput], window: list[str]) -> str:

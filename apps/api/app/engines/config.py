@@ -5,6 +5,7 @@ CONFIG_VERSION is stamped on every response, so a change is visible.
 
 import hashlib
 import json
+import math
 
 from app.metrics import PER90_MIN_MINUTES
 
@@ -117,6 +118,31 @@ NEUTRAL = 0.5  # the score of a component whose data is missing (always flagged)
 # (concentration and incumbent level at the league middle, nothing else).
 SEVERITY = (("high", 0.6), ("medium", 0.45), ("low", 0.3))  # below 0.3: "none"
 DECIMALS = 6  # every score is rounded to this before combining and sorting
+
+
+# ---------- Target ranking ----------
+
+TARGET_WEIGHTS = {
+    "position_fit": 0.20,
+    "performance": 0.30,
+    "style": 0.20,
+    "age_fit": 0.15,
+    "value_gap": 0.15,
+}
+OTHER_POSITION_FIT = 0.5  # the need's slot is one of the candidate's other positions
+CANDIDATE_MIN_MINUTES = PER90_MIN_MINUTES  # 270: performance must be measurable
+# A club "succeeds with" a player who has a style vector, scores at least
+# SUCCESS_PERCENTILE on their own main position's metrics, and played at least
+# SUCCESS_MINUTES_SHARE of the club's league match minutes this season.
+SUCCESS_PERCENTILE = 60
+SUCCESS_MINUTES_SHARE = 0.5
+# Age fit: 0 at or below AGE_FIT[0], rising to 1 at AGE_FIT[1], 1 until
+# AGE_FIT[2], falling to 0 at AGE_FIT[3] and above.
+AGE_FIT = (18, 22, 27, 33)
+# log(predicted / current) at which the value gap scores 0 or 1: the model
+# valuing a player at half or double Transfermarkt.
+VALUE_GAP_SATURATION = math.log(2)
+VALUATION_VARIANT = "with_prev"  # the active model whose bargain signal is used
 
 
 def _version() -> str:

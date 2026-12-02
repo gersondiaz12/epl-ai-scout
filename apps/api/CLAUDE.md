@@ -109,8 +109,13 @@
   - score = weighted mean, then a severity band;
   - ties break by score, then slot order.
 - **Goalkeepers:** depth counts every keeper in the squad (backups rarely play), minutes concentration isn't scored (score null, weight 0; the need is the weighted mean of the rest), and age risk starts at 34, not 31. All three are set in `config.py` (`DEPTH_COUNTS_UNUSED`, `CONCENTRATION_NOT_SCORED`, `OLD_AGE_BY_SLOT`).
+- **Target ranking** (`targets.py`, `GET /clubs/{slug}/needs/{slot}/targets`):
+  - five components (position_fit, performance, style, age_fit, value_gap), weighted by `TARGET_WEIGHTS`;
+  - ties break by score, then performance, then minutes (all descending), then player id;
+  - the club's own players are never candidates; they're counted under `excluded`;
+  - style compares a candidate with the players the club "succeeds with", using the same similarity score as `GET /players/{id}/similar` (`app.similarity.vectors.similarity`). "Succeeds with" means a club player with a style vector who scores at least the 60th percentile on their own main position's metrics, with at least half the club's match minutes. Players in the need's slot are used first, then its FPL group.
 - **Missing data** scores `NEUTRAL` (0.5) with a `missing` reason. It's never dropped and never scored 0.
-- **Tests:** `tests/test_engine_needs.py` holds a six-club fixture league whose answers are derived by hand in its docstring. Re-derive them before changing a formula or weight.
+- **Tests:** `tests/test_engine_needs.py` and `tests/test_engine_targets.py` hold a six-club fixture league whose answers are derived by hand in their docstrings. Re-derive them before changing a formula or weight.
 
 ## Gotchas
 

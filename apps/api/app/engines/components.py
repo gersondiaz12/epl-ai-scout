@@ -47,3 +47,42 @@ def severity(score: float) -> str:
         if score >= floor:
             return label
     return "none"
+
+
+# ---------- Target ranking ----------
+
+
+def position_fit(main: bool, other_fit: float) -> float:
+    """1 when the need's slot is the candidate's main position, else `other_fit`."""
+    return rounded(1.0 if main else other_fit)
+
+
+def performance_vs(candidate: float, incumbent: float | None) -> float:
+    """0.5 + (candidate - incumbent) / 100, clipped: 0.5 = level with the
+    club's incumbents. With no measured incumbent: candidate / 100."""
+    if incumbent is None:
+        return rounded(clip01(candidate / 100))
+    return rounded(clip01(0.5 + (candidate - incumbent) / 100))
+
+
+def age_fit(age: int, bounds: tuple[int, int, int, int]) -> float:
+    """Piecewise linear: 0 at or below a, 1 from b to c, 0 at or above d."""
+    a, b, c_, d = bounds
+    if age <= a or age >= d:
+        return 0.0
+    if age < b:
+        return rounded((age - a) / (b - a))
+    if age <= c_:
+        return 1.0
+    return rounded((d - age) / (d - c_))
+
+
+def value_gap(bargain_log: float, saturation: float) -> float:
+    """0.5 + log(predicted / current) / (2 * saturation), clipped: 0.5 when
+    the model agrees with Transfermarkt, 1 at `saturation` above."""
+    return rounded(clip01(0.5 + bargain_log / (2 * saturation)))
+
+
+def style(similarities: list[float]) -> float:
+    """The best similarity (0-100) to a player the club succeeds with, / 100."""
+    return rounded(max(similarities) / 100)

@@ -45,6 +45,7 @@ from app.schemas import (
 )
 from app.similarity.vectors import METRICS as STYLE_METRICS
 from app.similarity.vectors import MIN_MINUTES
+from app.similarity.vectors import similarity as style_similarity
 
 router = APIRouter(prefix="/players", tags=["players"])
 
@@ -321,7 +322,7 @@ def similar_players(
                 age=age_on(row.player.birth_date, date.today()),
                 club=club_ref(row),
                 distance=d,
-                similarity=percentile(d, pool, higher_is_better=False),
+                similarity=style_similarity(d, pool),
                 style=style(v),
             )
         )

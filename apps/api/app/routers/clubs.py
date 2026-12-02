@@ -6,8 +6,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.engines.config import SLOTS
 from app.engines.inputs import read_league
 from app.engines.needs import club_needs
+from app.engines.targets import club_targets
 from app.metrics import PER90_MIN_MINUTES, per90_values
 from app.models import Club, ClubSeason
 from app.queries import age_on, get_season, row_totals, season_rows
@@ -15,12 +17,16 @@ from app.schemas import (
     ClubNeedsOut,
     ClubOut,
     ClubSummaryOut,
+    ClubTargetsOut,
     Per90,
     SquadPlayerOut,
     TopScorer,
 )
 
 router = APIRouter(prefix="/clubs", tags=["clubs"])
+AsOfQuery = Annotated[
+    date | None, Query(description="Date for ages and contract expiry. Default: today.")
+]
 
 SessionDep = Annotated[Session, Depends(get_session)]
 SeasonQuery = Annotated[
@@ -110,12 +116,35 @@ def get_club(slug: str, session: SessionDep, season: SeasonQuery = None) -> Club
 def get_club_needs(
     slug: str,
     session: SessionDep,
-    as_of: Annotated[
-        date | None, Query(description="Date for ages and contract expiry. Default: today.")
-    ] = None,
+    as_of: AsOfQuery = None,
 ) -> ClubNeedsOut:
     """The club's 10 position slots, most needed first, each with its score,
     severity, findings and every component's raw numbers (app.engines.needs)."""
+    return ClubNeedsOut(
+        **club_needs(read_league(session), current_club(session, slug).id, as_of or date.today())
+    )
+
+
+@router.get("/{slug}/needs/{slot}/targets")
+def get_club_targets(
+    slug: str,
+    slot: str,
+    session: SessionDep,
+    as_of: AsOfQuery = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> ClubTargetsOut:
+    """League players ranked for one of the club's needs, best first, each with
+    every component's score, weight and raw numbers (app.engines.targets).
+    The club's own players are never candidates."""
+    if slot not in SLOTS:
+        raise HTTPException(422, f"slot must be one of {', '.join(SLOTS)}")
+    club = current_club(session, slug)
+    return ClubTargetsOut(
+        **club_targets(read_league(session), club.id, slot, as_of or date.today(), limit)
+    )
+
+
+def current_club(session: Session, slug: str) -> Club:
     s = get_season(session, None)
     club = session.scalar(
         select(Club)
@@ -124,4 +153,4 @@ def get_club_needs(
     )
     if club is None:
         raise HTTPException(404, f"Club {slug!r} not found in {s.label}")
-    return ClubNeedsOut(**club_needs(read_league(session), club.id, as_of or date.today()))
+    return club

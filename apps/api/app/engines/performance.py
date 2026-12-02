@@ -30,8 +30,11 @@ def rate(p: PlayerIn, metric: str) -> float | None:
     return None if t is None else per90(t, p.season_minutes)
 
 
-def slot_performance(league: League, slot: str) -> dict[int, Performance]:
-    """Performance in `slot` for every player whose main slot it is."""
+def slot_performance(
+    league: League, slot: str, players: set[int] | None = None
+) -> dict[int, Performance]:
+    """Performance in `slot` for `players` (default: everyone whose main slot
+    it is), always against the slot's own pool."""
     eligible = [p for p in league.players if p.season_minutes >= PERFORMANCE_MIN_MINUTES]
     pool_players = [p for p in eligible if p.main_slot == slot]
     pool_name = slot
@@ -43,7 +46,7 @@ def slot_performance(league: League, slot: str) -> dict[int, Performance]:
     }
     out = {}
     for p in league.players:
-        if p.main_slot != slot:
+        if (p.main_slot != slot) if players is None else (p.player_id not in players):
             continue
         metrics = {}
         for m, higher in SLOT_METRICS[slot]:
@@ -60,3 +63,13 @@ def slot_performance(league: League, slot: str) -> dict[int, Performance]:
         )
         out[p.player_id] = Performance(score, metrics, pool_name, len(pool_players))
     return out
+
+
+def incumbent_level(slot_players: list[PlayerIn], perf: dict[int, Performance]) -> float | None:
+    """Season-minutes-weighted mean performance of the slot players with a
+    measured performance; None when none is measured."""
+    measured = [p for p in slot_players if perf[p.player_id].score is not None]
+    if not measured:
+        return None
+    weight = sum(p.season_minutes for p in measured)
+    return sum(p.season_minutes * perf[p.player_id].score for p in measured) / weight

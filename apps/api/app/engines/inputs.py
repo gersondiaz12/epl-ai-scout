@@ -8,15 +8,20 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.engines.config import POSITION_SLOT
+from app.engines.config import POSITION_SLOT, VALUATION_VARIANT
 from app.models import (
     Club,
     Player,
     PlayerContract,
     PlayerPosition,
     PlayerSeasonStats,
+    PlayerStyleVector,
+    Position,
     Season,
     SourceSnapshot,
+    StyleVectorVersion,
+    ValuationModel,
+    ValuationPrediction,
 )
 
 # Per-90 inputs summed from current-season rows. A null in any row makes the
@@ -39,6 +44,25 @@ class PlayerIn:
     contract_expires: date | None
 
 
+@dataclass(frozen=True)
+class StyleIn:
+    """A player's vector in the current style build (app.similarity)."""
+
+    group: str  # the FPL group it was normalised in
+    embedding: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class ValueIn:
+    """The active valuation model's stored prediction with its bargain signal."""
+
+    model_version: str
+    predicted_value_eur: int
+    current_value_eur: int
+    current_valued_on: date
+    bargain_log: float
+
+
 @dataclass
 class League:
     season: str
@@ -46,6 +70,12 @@ class League:
     players: list[PlayerIn] = field(default_factory=list)
     positions_captured_on: date | None = None
     contracts_captured_on: date | None = None
+    # League match minutes each club has played this season: its goalkeepers'
+    # minutes, since exactly one is always on the pitch.
+    club_match_minutes: dict[int, int] = field(default_factory=dict)
+    style_build_id: int | None = None
+    style: dict[int, StyleIn] = field(default_factory=dict)
+    valuations: dict[int, ValueIn] = field(default_factory=dict)
 
 
 def slots_of(main: str | None, others: list[str]) -> tuple[str | None, tuple[str, ...]]:
@@ -91,6 +121,39 @@ def read_league(session: Session) -> League:
         positions_captured_on=captured(sorted({p.snapshot_id for p in positions.values()})),
         contracts_captured_on=captured(sorted({c.snapshot_id for c in contracts.values()})),
     )
+    for r in (r for player_rows in rows.values() for r in player_rows):
+        if r.position == Position.GK:
+            league.club_match_minutes[r.club_id] = (
+                league.club_match_minutes.get(r.club_id, 0) + r.minutes
+            )
+    build = session.scalar(select(StyleVectorVersion).where(StyleVectorVersion.is_current))
+    if build is not None:
+        league.style_build_id = build.id
+        for v in session.scalars(
+            select(PlayerStyleVector).where(PlayerStyleVector.version_id == build.id)
+        ):
+            league.style[v.player_id] = StyleIn(
+                v.position.value, tuple(float(x) for x in v.embedding)
+            )
+    model = session.scalar(
+        select(ValuationModel).where(
+            ValuationModel.is_active, ValuationModel.variant == VALUATION_VARIANT
+        )
+    )
+    if model is not None:
+        for pred in session.scalars(
+            select(ValuationPrediction).where(
+                ValuationPrediction.model_id == model.id,
+                ValuationPrediction.bargain_log.is_not(None),
+            )
+        ):
+            league.valuations[pred.player_id] = ValueIn(
+                model.version,
+                pred.predicted_value_eur,
+                pred.current_value_eur,
+                pred.current_valued_on,
+                pred.bargain_log,
+            )
     for pid, player_rows in sorted(rows.items()):
         now = next((r for r in player_rows if r.is_current_club), player_rows[0])
         pos = positions.get(pid)

@@ -304,3 +304,44 @@ export type ClubNeeds = {
   /** Most needed first. */
   needs: Need[];
 };
+
+/** One component of a target's fit. Mirrors TargetComponentOut in app/schemas.py. */
+export type TargetComponent = {
+  /** 0–1; 1 = best fit. */
+  score: number;
+  weight: number;
+  /** Why the score is the neutral 0.5, when data is missing. */
+  missing: string | null;
+  raw: Record<string, unknown>;
+};
+
+export type Target = {
+  rank: number;
+  player_id: number;
+  name: string;
+  club: { slug: string; name: string };
+  age: number | null;
+  /** League minutes this season. */
+  minutes: number;
+  score: number;
+  components: Record<"position_fit" | "performance" | "style" | "age_fit" | "value_gap", TargetComponent>;
+};
+
+export type ClubTargets = {
+  club: { slug: string; name: string };
+  slot: Need["slot"];
+  label: string;
+  as_of: string;
+  season: string;
+  config_version: string;
+  weights: Record<string, number>;
+  need: { rank: number; score: number; severity: Need["severity"] };
+  inputs: Record<string, unknown>;
+  incumbent_level: number | null;
+  successful_players: { basis: "slot" | "group" | "none"; players: Record<string, unknown>[] };
+  /** Players at the slot not ranked, by reason. */
+  excluded: Record<string, number>;
+  candidates_total: number;
+  /** Best first. */
+  candidates: Target[];
+};

@@ -47,7 +47,7 @@ from app.engines.config import (
     SLOTS,
 )
 from app.engines.inputs import League, PlayerIn
-from app.engines.performance import Performance, slot_performance
+from app.engines.performance import Performance, incumbent_level, slot_performance
 from app.queries import age_on
 
 GROUP_LABELS = {"GK": "goalkeeper", "DEF": "defender", "MID": "midfield", "FWD": "forward"}
@@ -301,8 +301,7 @@ def slot_need(
     pool = next(iter(perf.values()), None)
     pool_raw = {"pool": pool.pool if pool else slot, "pool_size": pool.pool_size if pool else 0}
     if measured:
-        weight = sum(p.season_minutes for p in measured)
-        level = sum(p.season_minutes * perf[p.player_id].score for p in measured) / weight
+        level = incumbent_level(slot_players, perf)
         comps["incumbent_quality"] = {
             "score": c.incumbent_quality(level),
             "raw": {"incumbent_level": round(level, 1), **pool_raw, "players": inc_rows,

@@ -282,3 +282,44 @@ class ClubNeedsOut(BaseModel):
     inputs: dict[str, date | None]  # when positions and contracts were fetched
     unslotted: dict[str, int]  # squad players with no detailed position, by FPL group
     needs: list[NeedOut]  # most needed first
+
+
+class TargetComponentOut(BaseModel):
+    score: float  # 0-1; 1 = best fit
+    weight: float  # from app/engines/config.py TARGET_WEIGHTS
+    missing: str | None  # why the score is the neutral 0.5, when data is missing
+    raw: dict[str, Any]  # the exact numbers the score was computed from
+
+
+class TargetOut(BaseModel):
+    rank: int
+    player_id: int
+    name: str
+    club: ClubRefShort
+    age: int | None
+    minutes: int  # league minutes this season
+    score: float  # weighted mean of the component scores
+    components: dict[str, TargetComponentOut]
+
+
+class NeedSummaryOut(BaseModel):
+    rank: int
+    score: float
+    severity: Literal["high", "medium", "low", "none"]
+
+
+class ClubTargetsOut(BaseModel):
+    club: ClubRefShort
+    slot: str
+    label: str
+    as_of: date
+    season: str
+    config_version: str
+    weights: dict[str, float]
+    need: NeedSummaryOut  # the slot's place in the club's needs
+    inputs: dict[str, Any]  # positions date, style build, valuation model, match minutes
+    incumbent_level: float | None  # the club's incumbents' mean slot percentile
+    successful_players: dict[str, Any]  # basis ("slot", "group", "none") and the players
+    excluded: dict[str, int]  # players at the slot not ranked, by reason
+    candidates_total: int
+    candidates: list[TargetOut]  # best first
