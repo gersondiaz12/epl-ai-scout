@@ -326,3 +326,40 @@ class ClubTargetsOut(BaseModel):
     excluded: dict[str, int]  # players at the slot not ranked, by reason
     candidates_total: int
     candidates: list[TargetOut]  # best first
+
+
+class MeOut(BaseModel):
+    """The caller, as the verified JWT names them."""
+
+    sub: str  # Better Auth user id
+    role: Literal["scout", "operator"]
+
+
+class SnapshotStatusOut(BaseModel):
+    source: str
+    dataset: str
+    version: str
+    data_through: date | None
+    retrieved_at: datetime
+
+
+class ValuationModelStatusOut(BaseModel):
+    version: str
+    variant: str
+    trained_at: datetime
+
+
+class StyleBuildStatusOut(BaseModel):
+    id: int
+    built_at: datetime
+    window_seasons: list[str]
+
+
+class OperatorStatusOut(BaseModel):
+    """How current the stored data is, for operators: the latest snapshot per
+    source and dataset, the active valuation models and the current style build."""
+
+    current_season: str | None
+    snapshots: list[SnapshotStatusOut]
+    valuation_models: list[ValuationModelStatusOut]
+    style_build: StyleBuildStatusOut | None

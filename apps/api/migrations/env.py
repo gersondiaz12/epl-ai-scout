@@ -18,12 +18,23 @@ config.set_main_option("sqlalchemy.url", db_url)
 target_metadata = Base.metadata
 
 
+def include_name(name: str | None, type_: str, parent_names: dict) -> bool:
+    """Alembic owns the football tables in `public` only. The `auth` schema
+    belongs to apps/web (Better Auth, managed with Drizzle): never compare,
+    create or drop anything there."""
+    if type_ == "schema":
+        return name in (None, "public")
+    return True
+
+
 def run_migrations_offline() -> None:
     context.configure(
         url=db_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_schemas=False,
+        include_name=include_name,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -36,7 +47,12 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            include_schemas=False,
+            include_name=include_name,
+        )
         with context.begin_transaction():
             context.run_migrations()
 

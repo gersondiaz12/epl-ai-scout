@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { type NavSection, SiteNav } from "@/components/site-nav";
+import { UserMenu } from "@/components/user-menu";
 import { formatSeason } from "@/lib/season";
 
 type SiteHeaderProps = {
@@ -24,7 +25,10 @@ export function SiteHeader({ season, current, children }: SiteHeaderProps) {
           </Link>
           <SiteNav current={current} />
         </div>
-        {children ? <div className="flex items-center gap-2">{children}</div> : null}
+        <div className="flex items-center gap-2">
+          {children}
+          <UserMenu />
+        </div>
       </div>
     </header>
   );

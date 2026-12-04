@@ -121,6 +121,14 @@
 - **Missing data** scores `NEUTRAL` (0.5) with a `missing` reason. It's never dropped and never scored 0.
 - **Tests:** `tests/test_engine_needs.py` and `tests/test_engine_targets.py` hold a six-club fixture league whose answers are derived by hand in their docstrings. Re-derive them before changing a formula or weight.
 
+## Auth (`app/auth.py`)
+
+- **Every protected route** depends on `CurrentUser` (any signed-in user) or `Operator` (operator role), directly or through its router's `dependencies`. Public football routes stay public. `tests/test_auth.py` fails if a route under `/me`, `/operator`, `/shortlists` or `/reports` lacks the bearer check.
+- **The token:** apps/web mints it (Better Auth `jwt` plugin). EdDSA only, `kid` required, public keys from `AUTH_JWKS_URL` (cached 5 minutes, refetched for an unknown `kid`). `iss`, `aud`, `exp`, `iat` and `sub` are required, `role` must be `scout` or `operator`, and leeway is 30 s.
+- **Answers:** no, unsigned, tampered, expired or foreign token → 401; a scout on an operator route → 403; JWKS unreachable → 503.
+- FastAPI never holds `BETTER_AUTH_SECRET` or any signing key. Tests sign with a local Ed25519 key and override `get_key_resolver`.
+- **Migrations:** Alembic ignores every schema but `public` (`include_name` in `migrations/env.py`), so it never touches apps/web's `auth` schema.
+
 ## Gotchas
 
 - Settings come from `app/config.py` (pydantic-settings), which loads `apps/api/.env`. Claude can't read or write `.env` files (a deny rule), so never open them.

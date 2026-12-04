@@ -7,6 +7,8 @@ const LINKS = [
   { section: "in-form", href: "/in-form", label: "In form" },
   { section: "positions", href: "/positions", label: "Positions" },
   { section: "search", href: "/players", label: "Search" },
+  { section: "shortlists", href: "/shortlists", label: "Shortlists" },
+  { section: "reports", href: "/reports", label: "Reports" },
 ] as const;
 
 export type NavSection = (typeof LINKS)[number]["section"];

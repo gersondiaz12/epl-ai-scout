@@ -354,3 +354,17 @@ export type ClubTargets = {
   /** Best first. */
   candidates: Target[];
 };
+
+/** GET /operator/status (operators only): how current the stored data is. */
+export type OperatorStatus = {
+  current_season: string | null;
+  snapshots: {
+    source: string;
+    dataset: string;
+    version: string;
+    data_through: string | null;
+    retrieved_at: string;
+  }[];
+  valuation_models: { version: string; variant: string; trained_at: string }[];
+  style_build: { id: number; built_at: string; window_seasons: string[] } | null;
+};

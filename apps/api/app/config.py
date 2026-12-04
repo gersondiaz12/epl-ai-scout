@@ -19,6 +19,12 @@ class Settings(BaseSettings):
     # The self-hosted Transfermarkt API (felipeall/transfermarkt-api). Read only by
     # the scheduled ingest app.ingest.transfermarkt_api, never by a router.
     transfermarkt_api_url: str = "http://127.0.0.1:8100"
+    # Signed-in users reach protected routes with a short-lived JWT that apps/web
+    # (Better Auth's jwt plugin) signs. FastAPI holds only the public keys, fetched
+    # from the JWKS endpoint; never BETTER_AUTH_SECRET.
+    auth_jwks_url: str = "http://localhost:3000/api/auth/jwks"
+    auth_jwt_issuer: str = "http://localhost:3000"
+    auth_jwt_audience: str = "epl-ai-scout-api"
 
     @model_validator(mode="after")
     def _default_test_database(self) -> "Settings":
