@@ -8,6 +8,10 @@ import { DataSourceNote } from "@/components/data-source-note";
 import { PageLoading } from "@/components/page-loading";
 import { SimilarPlayers } from "@/components/similar-players";
 import { SiteHeader } from "@/components/site-header";
+import { AddToShortlist } from "@/components/add-to-shortlist";
+import { db } from "@/db";
+import { getCurrentUser } from "@/lib/session";
+import { listShortlists, memberships } from "@/lib/shortlists";
 import { NotAvailable } from "@/components/ui/not-available";
 import { PercentileBar } from "@/components/ui/percentile-bar";
 import {
@@ -197,6 +201,32 @@ export default function PlayerPage({ params }: PageProps<"/players/[id]">) {
   );
 }
 
+/** Add this player to one of your shortlists (no need context, so no score snapshot). */
+async function PlayerShortlistControl({ playerId, playerName }: { playerId: number; playerName: string }) {
+  const returnTo = `/players/${playerId}`;
+  const user = await getCurrentUser();
+  if (!user) {
+    return (
+      <Link href={`/sign-in?next=${encodeURIComponent(returnTo)}`} className="link text-xs">
+        Sign in to shortlist
+      </Link>
+    );
+  }
+  const [lists, onLists] = await Promise.all([
+    listShortlists(db, user.id),
+    memberships(db, user.id, [playerId]),
+  ]);
+  return (
+    <AddToShortlist
+      playerId={playerId}
+      playerName={playerName}
+      lists={lists.map(({ id, name }) => ({ id, name }))}
+      onLists={onLists.get(playerId) ?? []}
+      returnTo={returnTo}
+    />
+  );
+}
+
 async function PlayerContent({ params }: Pick<PageProps<"/players/[id]">, "params">) {
   await connection();
   const { id } = await params;
@@ -232,19 +262,22 @@ async function PlayerContent({ params }: Pick<PageProps<"/players/[id]">, "param
             <span className="text-fg">{player.name}</span>
           </nav>
 
-          <header className="flex flex-col gap-1">
-            <h1 className="text-xl font-semibold sm:text-2xl">{player.name}</h1>
-            <p className="cluster text-fg-muted [--cluster-gap:0.5rem]">
-              <span className="pos-badge" data-pos={player.position}>
-                {player.position}
-              </span>
-              <span>
-                {POSITION_NAMES[player.position]} ·{" "}
-                <Link href={`/clubs/${club.slug}`} className="link">
-                  {club.name}
-                </Link>
-              </span>
-            </p>
+          <header className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex flex-col gap-1">
+              <h1 className="text-xl font-semibold sm:text-2xl">{player.name}</h1>
+              <p className="cluster text-fg-muted [--cluster-gap:0.5rem]">
+                <span className="pos-badge" data-pos={player.position}>
+                  {player.position}
+                </span>
+                <span>
+                  {POSITION_NAMES[player.position]} ·{" "}
+                  <Link href={`/clubs/${club.slug}`} className="link">
+                    {club.name}
+                  </Link>
+                </span>
+              </p>
+            </div>
+            <PlayerShortlistControl playerId={player.id} playerName={player.name} />
           </header>
 
           <dl className="facts grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">

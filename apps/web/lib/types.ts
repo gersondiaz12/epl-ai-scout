@@ -368,3 +368,28 @@ export type OperatorStatus = {
   valuation_models: { version: string; variant: string; trained_at: string }[];
   style_build: { id: number; built_at: string; window_seasons: string[] } | null;
 };
+
+/**
+ * A frozen copy of how the target-ranking engine placed a player for one
+ * squad need, taken when the player was added to a shortlist. Every value is
+ * copied from GET /clubs/{slug}/needs/{slot}/targets unchanged; `config_version`
+ * and `as_of` identify the engine run. `v` versions this shape.
+ */
+export type ShortlistSnapshot = {
+  v: 1;
+  as_of: string;
+  season: string;
+  config_version: string;
+  club: { slug: string; name: string };
+  slot: Need["slot"];
+  label: string;
+  need: ClubTargets["need"];
+  /** The player as the ranking listed them. */
+  player: Pick<Target, "player_id" | "name" | "club" | "age" | "minutes">;
+  rank: number;
+  candidates_total: number;
+  score: number;
+  ranking_note: string | null;
+  weights: Record<string, number>;
+  components: Target["components"];
+};

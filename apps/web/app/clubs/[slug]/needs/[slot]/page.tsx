@@ -3,25 +3,20 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { AddToShortlist } from "@/components/add-to-shortlist";
 import { ClubSwitcher } from "@/components/club-switcher";
 import { DataSourceNote } from "@/components/data-source-note";
 import { PageLoading } from "@/components/page-loading";
 import { SiteHeader } from "@/components/site-header";
 import { NotAvailable } from "@/components/ui/not-available";
 import { Severity } from "@/components/ui/severity";
+import { COMPONENT_COLUMNS, TargetComponents } from "@/components/target-components";
+import { db } from "@/db";
 import { formatDate, formatMinutes, formatNumber, formatPercent } from "@/lib/format";
+import { getCurrentUser } from "@/lib/session";
+import { listShortlists, memberships } from "@/lib/shortlists";
 import { getClubs, getClubTargets } from "@/lib/api";
 import type { Target } from "@/lib/types";
-
-type ComponentKey = keyof Target["components"];
-
-const COLUMNS: { key: ComponentKey; title: string; long: string }[] = [
-  { key: "position_fit", title: "Position", long: "Position fit" },
-  { key: "performance", title: "Performance", long: "Performance against the club's incumbents" },
-  { key: "style", title: "Style", long: "Style similarity to players the club does well with" },
-  { key: "age_fit", title: "Age", long: "Age fit" },
-  { key: "value_gap", title: "Value", long: "Predicted value against Transfermarkt value" },
-];
 
 const EXCLUDED_LABELS: Record<string, string> = {
   own_club: "already at the club",
@@ -47,7 +42,25 @@ export default function TargetsPage({ params }: PageProps<"/clubs/[slug]/needs/[
   );
 }
 
-function CandidateCard({ target: r, weights }: { target: Target; weights: Record<string, number> }) {
+type Shortlisting =
+  | { signedIn: false; signInHref: string }
+  | {
+      signedIn: true;
+      lists: { id: string; name: string }[];
+      onLists: Map<number, string[]>;
+      need: { club: string; slot: string };
+      returnTo: string;
+    };
+
+function CandidateCard({
+  target: r,
+  weights,
+  shortlisting,
+}: {
+  target: Target;
+  weights: Record<string, number>;
+  shortlisting: Shortlisting;
+}) {
   const headingId = `candidate-${r.player_id}`;
   return (
     <li>
@@ -81,40 +94,23 @@ function CandidateCard({ target: r, weights }: { target: Target; weights: Record
             {r.ranking_note ? (
               <span className="max-w-xs text-xs text-fg-muted">{r.ranking_note}</span>
             ) : null}
+            {shortlisting.signedIn ? (
+              <AddToShortlist
+                playerId={r.player_id}
+                playerName={r.name}
+                need={shortlisting.need}
+                lists={shortlisting.lists}
+                onLists={shortlisting.onLists.get(r.player_id) ?? []}
+                returnTo={shortlisting.returnTo}
+              />
+            ) : (
+              <Link href={shortlisting.signInHref} className="link text-xs">
+                Sign in to shortlist
+              </Link>
+            )}
           </div>
         </div>
-        <dl className="grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-5">
-          {COLUMNS.map((col) => {
-            const c = r.components[col.key];
-            return (
-              <div
-                key={col.key}
-                className="flex flex-col gap-1.5 bg-surface p-3 sm:last:col-span-2 xl:last:col-span-1"
-              >
-                <dt className="flex items-baseline justify-between gap-2">
-                  <span className="eyebrow">{col.title}</span>
-                  <span className="text-2xs text-fg-subtle">
-                    weight {formatPercent(weights[col.key], 0)}
-                  </span>
-                </dt>
-                <dd className="flex items-baseline justify-between gap-2">
-                  <span className="num text-base font-semibold">
-                    {formatNumber(c.score, 2)}
-                    {c.missing ? (
-                      <span className="tag ml-2 font-normal" title={c.missing}>
-                        No data
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="text-xs text-fg-muted">
-                    adds <span className="num text-fg">{formatNumber(c.contribution, 3)}</span>
-                  </span>
-                </dd>
-                <dd className="text-xs leading-relaxed text-fg-muted">{c.reason}</dd>
-              </div>
-            );
-          })}
-        </dl>
+        <TargetComponents components={r.components} weights={weights} />
       </article>
     </li>
   );
@@ -128,6 +124,17 @@ async function TargetsContent({ params }: Pick<PageProps<"/clubs/[slug]/needs/[s
   const club = clubs.find((c) => c.slug === slug);
   if (!club) notFound();
   const label = t.label.toLowerCase();
+  const returnTo = `/clubs/${slug}/needs/${t.slot}`;
+  const user = await getCurrentUser();
+  const shortlisting: Shortlisting = user
+    ? {
+        signedIn: true,
+        lists: (await listShortlists(db, user.id)).map(({ id, name }) => ({ id, name })),
+        onLists: await memberships(db, user.id, t.candidates.map((c) => c.player_id)),
+        need: { club: t.club.slug, slot: t.slot },
+        returnTo,
+      }
+    : { signedIn: false, signInHref: `/sign-in?next=${encodeURIComponent(returnTo)}` };
   const succeeds = t.successful_players.players as {
     player_id: number;
     name: string;
@@ -184,7 +191,12 @@ async function TargetsContent({ params }: Pick<PageProps<"/clubs/[slug]/needs/[s
               </div>
               <ol className="flex flex-col gap-3">
                 {t.candidates.map((r) => (
-                  <CandidateCard key={r.player_id} target={r} weights={t.weights} />
+                  <CandidateCard
+                    key={r.player_id}
+                    target={r}
+                    weights={t.weights}
+                    shortlisting={shortlisting}
+                  />
                 ))}
               </ol>
             </section>
@@ -193,7 +205,7 @@ async function TargetsContent({ params }: Pick<PageProps<"/clubs/[slug]/needs/[s
               <p>
                 Each candidate is scored from 0 to 1 on five measures, then ranked by their
                 weighted mean:{" "}
-                {COLUMNS.map((col, i) => (
+                {COMPONENT_COLUMNS.map((col, i) => (
                   <span key={col.key}>
                     {i ? ", " : ""}
                     {col.long[0].toLowerCase() + col.long.slice(1)} (

@@ -28,7 +28,7 @@ EPL AI Scout is a Premier League scouting platform: `apps/web` (Next.js) and `ap
 ## Data (apps/api)
 
 - Pipeline conventions (approved sources and their permissions, raw caching, idempotent upserts, player identity, manual overrides) are in `apps/api/CLAUDE.md`.
-- **Table ownership:** football tables belong to apps/api (SQLAlchemy 2, Alembic) in the `public` schema. App tables (auth now, shortlists later) belong to apps/web in the `auth` schema, managed with Drizzle. Neither side migrates the other's tables, and there are no cross-app foreign keys.
+- **Table ownership:** football tables belong to apps/api (SQLAlchemy 2, Alembic) in the `public` schema. App tables belong to apps/web, managed with Drizzle: auth in the `auth` schema, product data (shortlists) in `app`. Neither side migrates the other's tables, and there are no cross-app foreign keys.
 - **Seasons:** the API defaults to the current season when no `season` is given. Rankings (e.g. `GET /in-form`) are ordered in the API, never in the web app.
 - apps/web reads data only through `lib/api.ts`, inside `<Suspense>` after `await connection()`, so `next build` never needs the API. Keep `lib/types.ts` in step with `app/schemas.py`.
 
@@ -38,6 +38,7 @@ EPL AI Scout is a Premier League scouting platform: `apps/web` (Next.js) and `ap
 - **Schema split:** Drizzle owns `auth` only (`schemaFilter`, journal in `auth`); Alembic owns `public` only (`include_name` in `migrations/env.py`). apps/web connects as `scout_web`, which can't read `public` (`apps/api/docker/initdb/02-auth-schema.sql`). Apply reviewed SQL with `npm run web:db:migrate`, never `push`.
 - **Server checks are the security:** every protected page and server action calls `requireUser()` or `requireOperator()` from `lib/session.ts` (operator areas 404 for scouts). `proxy.ts` only bounces visitors with no cookie, and the header menu is display only.
 - **Calling FastAPI as the user:** use `lib/api-auth.ts`, which mints a JWT per request (EdDSA, 5 minutes, claims `sub`, `role`, `iss`, `aud`) server-side and is never cached. The browser never gets a token: `/api/auth/token` and the `set-auth-jwt` header are off. FastAPI verifies it against `/api/auth/jwks` (see `apps/api/CLAUDE.md`).
+- **Shortlists (`lib/shortlists.ts`):** every function takes the user id from `requireUser()` and puts it in the SQL, so someone else's list reads as `not_found`, exactly like a missing one. The client sends only ids and text; the player and the score snapshot come from FastAPI (`getClubTargets`/`getPlayer`), copied unchanged with `config_version` and `as_of`. One player per list is a unique constraint. Server actions (`app/shortlists/actions.ts`) call `requireUser()` themselves.
 - **Env (`apps/web/.env.local`, the user edits it):** `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `AUTH_DATABASE_URL`.
 
 ## Working in the repo
@@ -45,7 +46,7 @@ EPL AI Scout is a Premier League scouting platform: `apps/web` (Next.js) and `ap
 - Install JS dependencies from the repo root (`npm install`). `apps/web` is an npm workspace with the lockfile at the root.
 - Manage Python dependencies with uv inside `apps/api` (`uv add`, `uv sync`, `uv run ...`), not pip.
 - Type-check the web app with `npx tsc --noEmit -p apps/web` (there's no script for it).
-- Local data: `npm run db:up`, `npm run api:migrate`, `npm run web:db:migrate`, `npm run api:ingest`, then optionally `npm run api:ingest:history`. API checks: `npm run api:test` (uses the `epl_scout_test` database) and `npm run api:lint`.
+- Local data: `npm run db:up`, `npm run api:migrate`, `npm run web:db:migrate`, `npm run api:ingest`, then optionally `npm run api:ingest:history`. API checks: `npm run api:test` (uses the `epl_scout_test` database) and `npm run api:lint`. Web tests: `npm run web:test` (Vitest, against `epl_scout_test` as `scout_web`; refuses any database not ending in `_test`).
 
 ## Gotchas
 
