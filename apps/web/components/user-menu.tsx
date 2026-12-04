@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
+import { SignOutButton } from "@/components/sign-out-button";
 import { authClient } from "@/lib/auth-client";
 
 /**
@@ -13,7 +13,6 @@ import { authClient } from "@/lib/auth-client";
  */
 export function UserMenu() {
   const { data, isPending } = authClient.useSession();
-  const router = useRouter();
   const ref = useRef<HTMLDetailsElement>(null);
 
   // Same close-on-outside-click and Escape handling as the nav menu.
@@ -48,15 +47,10 @@ export function UserMenu() {
   }
 
   const { user } = data;
-  async function signOut() {
-    await authClient.signOut();
-    router.push("/");
-    router.refresh();
-  }
 
   return (
     <details ref={ref} className="menu">
-      <summary className="btn btn-ghost btn-sm max-w-40">
+      <summary className="btn btn-ghost btn-sm max-w-24 sm:max-w-40" title={user.name}>
         <span className="truncate">{user.name}</span>
         <span aria-hidden="true" className="text-fg-subtle">
           ▾
@@ -71,6 +65,11 @@ export function UserMenu() {
           </span>
         </div>
         <ul>
+          <li>
+            <Link href="/account" className="menu__item">
+              Your account
+            </Link>
+          </li>
           {user.role === "operator" ? (
             <li>
               <Link href="/operator" className="menu__item">
@@ -79,9 +78,7 @@ export function UserMenu() {
             </li>
           ) : null}
           <li>
-            <button type="button" className="menu__item w-full text-left" onClick={signOut}>
-              Sign out
-            </button>
+            <SignOutButton className="menu__item w-full text-left" />
           </li>
         </ul>
       </div>

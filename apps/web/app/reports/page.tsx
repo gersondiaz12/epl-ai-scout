@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { AccountNav } from "@/components/account-nav";
 import { PageLoading } from "@/components/page-loading";
 import { SiteHeader } from "@/components/site-header";
 import { EmptySlot } from "@/components/ui/empty-slot";
@@ -21,14 +22,17 @@ async function ReportsContent() {
     <>
       <SiteHeader current="reports" />
       <main className="container-page flex-1 py-6 sm:py-10">
-        <div className="stack [--stack-gap:1.5rem]">
-          <header className="flex flex-col gap-1">
-            <h1 className="text-xl font-semibold sm:text-2xl">Scouting reports</h1>
-            <p className="text-fg-muted">Signed in as {user.name}.</p>
-          </header>
-          <EmptySlot slot="reports" title="Your scouting reports">
-            Your written reports on players, with the figures they cite, will be listed here.
-          </EmptySlot>
+        <div className="layout-sidebar">
+          <AccountNav current="reports" role={user.role} />
+          <div className="stack [--stack-gap:1.5rem]">
+            <header className="flex flex-col gap-1">
+              <h1 className="text-xl font-semibold sm:text-2xl">Scouting reports</h1>
+              <p className="text-fg-muted">Signed in as {user.name}.</p>
+            </header>
+            <EmptySlot slot="reports" title="Your scouting reports">
+              Your written reports on players, with the figures they cite, will be listed here.
+            </EmptySlot>
+          </div>
         </div>
       </main>
     </>
