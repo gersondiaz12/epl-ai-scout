@@ -26,7 +26,11 @@ async function SignInContent({ searchParams }: Pick<PageProps<"/sign-in">, "sear
         <div className="mx-auto flex max-w-sm flex-col gap-4">
           <header className="flex flex-col gap-1">
             <h1 className="text-xl font-semibold sm:text-2xl">Sign in</h1>
-            <p className="text-fg-muted">Shortlists and scouting reports need an account.</p>
+            <p className="text-fg-muted">
+              {next === "/"
+                ? "Shortlists and scouting reports need an account."
+                : "Sign in to continue to the page you asked for."}
+            </p>
           </header>
           <AuthForm mode="sign-in" next={next} />
         </div>

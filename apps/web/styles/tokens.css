@@ -18,6 +18,8 @@
   --border: #e2e2de;
   --border-strong: #c4c5bf;
   --focus: #2563eb;
+  /* Form errors only (not data): always paired with the error text. */
+  --danger: #b42318;
 
   /* Position groups: used for small badges/markers, always paired with a text label. */
   --pos-gk: #b26b00;
@@ -68,6 +70,7 @@
     --border: #2a2d34;
     --border-strong: #3b3f48;
     --focus: #6b9cff;
+    --danger: #f97066;
 
     --pos-gk: #e0a03c;
     --pos-def: #6c9cf0;
@@ -96,6 +99,7 @@
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
   --color-focus: var(--focus);
+  --color-danger: var(--danger);
 
   --color-pos-gk: var(--pos-gk);
   --color-pos-def: var(--pos-def);

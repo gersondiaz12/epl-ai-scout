@@ -16,6 +16,7 @@ EPL AI Scout is a Premier League scouting platform: `apps/web` (Next.js) and `ap
 - No club crests, league logos or player photos anywhere.
 - Format every stat through `lib/format.ts`. Values the data source doesn't provide show "Not yet available" (`components/ui/not-available.tsx`), never an estimate. An en dash means not applicable (e.g. per-90 under 270 minutes), never `0`. Numeric columns are right-aligned with tabular figures (`.num`).
 - Colour is never the only signal: percentile colours sit next to the number, and position colours next to the GK/DEF/MID/FWD label.
+- Form errors use the `--danger` token through `.field-error` (under a field, linked with `aria-describedby`) and `.form-alert` (above the form, `role="alert"`), always as text. Never use it for data; low percentiles keep `--pct-1`.
 - Radars: fixed scales per position group, and always show minutes played and the comparison pool.
 - Every chart gets a short plain-language explanation beside it (`.chart-block` + `.chart-note`).
 - Sortable tables use `components/ui/sort-header.tsx` with `lib/sort.ts`; missing values always sort last. On phones, also offer the sort as a menu, since headers scroll out of view.
