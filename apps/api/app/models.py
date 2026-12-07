@@ -19,6 +19,7 @@ from sqlalchemy import (
     Double,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     LargeBinary,
@@ -736,4 +737,180 @@ class PlayerStyleVector(Base):
         # index (approximate, and loses recall under filters) until a build
         # exceeds ~10k vectors.
         Index("ix_player_style_vectors_version_position", "version_id", "position"),
+    )
+
+
+# ---------- Scouting reports (written by Claude, numbers checked by app/reports) ----------
+
+# The engine's slots (app/engines/config.py SLOTS; tests/test_report_tables.py
+# checks they match). Repeated here because config imports this module.
+REPORT_SLOTS = ("GK", "CB", "LB", "RB", "DM", "CM", "AM", "LW", "RW", "ST")
+SCOUT_ROLES = ("scout", "operator")  # app/auth.py ROLES
+
+# What happened to one draft. Only "passed" drafts become a ScoutingReport.
+VALIDATION_STATUSES = (
+    "passed",  # every number grounded in the supplied facts
+    "rejected",  # parsed, but the validator rejected at least one claim
+    "refused",  # stop_reason "refusal"
+    "truncated",  # stop_reason "max_tokens"
+    "unparseable",  # no output matching the schema
+    "api_error",  # the API call itself failed (no draft)
+)
+
+# Why the validator rejected something in a draft (app/reports/validate.py).
+REJECTION_CODES = (
+    "bad_shape",  # lengths, empty text, or disallowed text (URLs, markup)
+    "number_in_words",  # "three", "half", ...
+    "date_in_prose",  # dates and seasons are never written by the model
+    "unclaimed_number",  # a number in the prose with no matching claim
+    "claim_not_in_prose",  # a claim whose text isn't in the prose
+    "quote_not_found",  # a claim's quote isn't in the prose
+    "unknown_field",  # the claim cites a field that wasn't supplied (or isn't numeric)
+    "text_value_mismatch",  # the written text doesn't parse to the claimed value
+    "value_mismatch",  # the value isn't the field's value within tolerance
+    "too_precise",  # more decimals than the field has
+    "too_coarse",  # fewer decimals than the field allows
+    "wrong_scale",  # a unit or scale the field doesn't allow (e.g. € on a percentile)
+    "wrong_sign",  # a gap written with the wrong sign
+)
+
+
+def _in(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN (" + ", ".join(f"'{v}'" for v in values) + ")"
+
+
+class ReportAttempt(Base):
+    """One call to Claude for one player and need, made for a signed-in scout,
+    and what the validator decided about the draft.
+
+    Every call is kept (passed or not): it's the audit trail, and the per-scout
+    rate limits count these rows. A generation is at most two attempts sharing
+    a `generation_id`: the first, and one retry naming the first's failures.
+    `user_sub` is the Better Auth user id from the verified JWT (apps/web owns
+    that table, so there is no foreign key to it).
+    """
+
+    __tablename__ = "report_attempts"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    generation_id: Mapped[str] = mapped_column(String(36))  # UUID shared by attempt 1 and 2
+    attempt_number: Mapped[int] = mapped_column(Integer)
+    user_sub: Mapped[str] = mapped_column(String(255))
+    user_role: Mapped[str] = mapped_column(String(16))
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id", ondelete="CASCADE"))
+    club_id: Mapped[int] = mapped_column(ForeignKey("clubs.id", ondelete="CASCADE"))
+    slot: Mapped[str] = mapped_column(String(2))
+    facts_hash: Mapped[str] = mapped_column(String(64))  # the data version Claude saw
+    config_version: Mapped[str] = mapped_column(String(12))
+    as_of: Mapped[date] = mapped_column(Date)
+    prompt_version: Mapped[str] = mapped_column(String(16))
+    schema_version: Mapped[int] = mapped_column(Integer)
+    model_requested: Mapped[str] = mapped_column(String(64))
+    model_served: Mapped[str | None] = mapped_column(String(64))  # None only on api_error
+    validation_status: Mapped[str] = mapped_column(String(16))
+    # none_as_null: None must be SQL NULL (not JSON null) for the draft check to hold.
+    draft: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))  # kept for audit
+    error_detail: Mapped[str | None] = mapped_column(String(500))  # api_error/refusal summary
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    rejected_claims: Mapped[list["ReportRejectedClaim"]] = relationship(
+        back_populates="attempt", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    __table_args__ = (
+        CheckConstraint("attempt_number IN (1, 2)", name="attempt_number"),
+        CheckConstraint(_in("slot", REPORT_SLOTS), name="slot"),
+        CheckConstraint(_in("user_role", SCOUT_ROLES), name="user_role"),
+        CheckConstraint(_in("validation_status", VALIDATION_STATUSES), name="validation_status"),
+        CheckConstraint(
+            "(model_served IS NULL) = (validation_status = 'api_error')", name="model_served"
+        ),
+        CheckConstraint(
+            "validation_status NOT IN ('passed', 'rejected')"
+            " OR (draft IS NOT NULL AND jsonb_typeof(draft) = 'object')",
+            name="draft_when_validated",
+        ),
+        UniqueConstraint(
+            "generation_id", "attempt_number", name="uq_report_attempts_generation_attempt"
+        ),
+        # Lets scouting_reports require, by foreign key, that its attempt passed.
+        UniqueConstraint("id", "validation_status", name="uq_report_attempts_id_status"),
+        Index("ix_report_attempts_user_created", "user_sub", "created_at"),
+        Index("ix_report_attempts_created", "created_at"),
+    )
+
+
+class ReportRejectedClaim(Base):
+    """One thing the validator rejected in a draft: which rule, which field (if
+    the problem is a claim), what the model wrote, and what the field holds."""
+
+    __tablename__ = "report_rejected_claims"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    attempt_id: Mapped[int] = mapped_column(ForeignKey("report_attempts.id", ondelete="CASCADE"))
+    code: Mapped[str] = mapped_column(String(32))
+    field: Mapped[str | None] = mapped_column(String(128))  # None for prose-level problems
+    written_text: Mapped[str | None] = mapped_column(String(64))  # e.g. "65th"
+    claimed_value: Mapped[float | None] = mapped_column(Double)
+    expected_value: Mapped[float | None] = mapped_column(Double)  # the supplied fact
+    offending_text: Mapped[str] = mapped_column(String(600))  # the quote or prose fragment
+    detail: Mapped[str] = mapped_column(String(500))
+
+    attempt: Mapped[ReportAttempt] = relationship(back_populates="rejected_claims")
+
+    __table_args__ = (
+        CheckConstraint(_in("code", REJECTION_CODES), name="code"),
+        Index("ix_report_rejected_claims_attempt", "attempt_id"),
+    )
+
+
+class ScoutingReport(Base):
+    """A validated report for one player and need, cached by everything that
+    could change it: the facts (`facts_hash`, the data version), the model, the
+    prompt and the output schema. `facts` is exactly what Claude saw, so every
+    number in `report` traces to it. Rows are never updated; new data or a new
+    prompt makes a new row.
+    """
+
+    __tablename__ = "scouting_reports"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id", ondelete="CASCADE"))
+    club_id: Mapped[int] = mapped_column(ForeignKey("clubs.id", ondelete="CASCADE"))
+    slot: Mapped[str] = mapped_column(String(2))
+    facts_hash: Mapped[str] = mapped_column(String(64))
+    facts: Mapped[dict] = mapped_column(JSONB)
+    config_version: Mapped[str] = mapped_column(String(12))
+    as_of: Mapped[date] = mapped_column(Date)
+    prompt_version: Mapped[str] = mapped_column(String(16))
+    schema_version: Mapped[int] = mapped_column(Integer)
+    model_requested: Mapped[str] = mapped_column(String(64))
+    model_served: Mapped[str] = mapped_column(String(64))
+    # Always "passed": with attempt_id it must match a passed attempt (foreign key).
+    validation_status: Mapped[str] = mapped_column(String(16), server_default=text("'passed'"))
+    attempt_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    report: Mapped[dict] = mapped_column(JSONB)  # the validated draft
+    created_by: Mapped[str] = mapped_column(String(255))  # user_sub of the scout who generated it
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint(_in("slot", REPORT_SLOTS), name="slot"),
+        CheckConstraint("validation_status = 'passed'", name="validation_status"),
+        ForeignKeyConstraint(
+            ["attempt_id", "validation_status"],
+            ["report_attempts.id", "report_attempts.validation_status"],
+            name="fk_scouting_reports_attempt_passed",
+        ),
+        UniqueConstraint(
+            "player_id",
+            "club_id",
+            "slot",
+            "facts_hash",
+            "model_requested",
+            "prompt_version",
+            "schema_version",
+            name="uq_scouting_reports_cache_key",
+        ),
     )

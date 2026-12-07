@@ -10,6 +10,7 @@
     - Runs as a scheduled job only: never import it from a router or call the API from a web request (`test_no_web_route_imports_the_job` checks).
     - **Profiles** (`app.ingest.transfermarkt_profiles`, monthly): contract expiry plus `joined_on`, `renewed_on` and `signed_on` (the later of the two) for every linked player. The frozen bulk load never overwrites these contracts.
     - Each run also appends a dated copy of every contract to `player_contract_snapshots` (`captured_on` = fetch day, never overwritten). Run it every month: history can't be filled in after the fact. `--from-cache DAY` reloads a cached day with no requests.
+- **Sending to Claude:** both written permissions cover sending FPL- and Transfermarkt-derived fields to the Claude API for scouting reports (confirmed 2026-12-07).
 - Market values are EUR as published, never converted or estimated. Show a value's date wherever it's shown.
 - **Not available from any allowed source:** progressive passes and carries, pressures, duels, aerials, shot-stopping quality (post-shot xG). Don't add a source for them without checking its terms.
 
@@ -128,6 +129,18 @@
 - **Answers:** no, unsigned, tampered, expired or foreign token → 401; a scout on an operator route → 403; JWKS unreachable → 503.
 - FastAPI never holds `BETTER_AUTH_SECRET` or any signing key. Tests sign with a local Ed25519 key and override `get_key_resolver`.
 - **Migrations:** Alembic ignores every schema but `public` (`include_name` in `migrations/env.py`), so it never touches apps/web's `auth` schema.
+
+## Scouting reports (tables only so far; plan: `~/.claude/plans/typed-exploring-quail.md`)
+
+- **`report_attempts`:** one row per Claude call, made for a signed-in user (`user_sub` = JWT `sub`, plus `user_role`; no FK, since apps/web owns users).
+  - Each row records `validation_status` (`VALIDATION_STATUSES`), `model_requested`/`model_served`, `prompt_version`, `schema_version`, `facts_hash` (the data version) and the draft.
+  - Attempts 1 and 2 share a `generation_id`.
+  - Rate limits will count these rows.
+- **`report_rejected_claims`:** one row per thing the validator rejected (`REJECTION_CODES`), with the field, the written text, the claimed and expected values, and the offending text.
+- **`scouting_reports`:** validated reports only. The composite FK `(attempt_id, validation_status='passed')` makes a report impossible without a passed attempt.
+  - It stores the exact `facts` Claude saw.
+  - The cache key is unique: player, club, slot, `facts_hash`, model, prompt version and schema version.
+- **JSONB that may be empty** uses `JSONB(none_as_null=True)`; otherwise Python `None` is stored as JSON `null` and slips past `IS NOT NULL` checks.
 
 ## Gotchas
 
