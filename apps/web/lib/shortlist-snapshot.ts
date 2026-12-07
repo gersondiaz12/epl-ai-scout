@@ -30,3 +30,43 @@ export function snapshotFromTargets(
     components: c.components,
   };
 }
+
+/** How deep the current ranking is read when comparing with a snapshot. */
+export const CURRENT_RANK_LIMIT = 100;
+
+export type RankNow =
+  /** The ranking couldn't be read (API down, club or need gone). */
+  | { status: "unavailable" }
+  /** Ranked today: rank and score as the API returns them. */
+  | {
+      status: "same" | "changed";
+      rank: number;
+      score: number;
+      candidates_total: number;
+      as_of: string;
+      config_version: string;
+    }
+  /** Not in the first CURRENT_RANK_LIMIT rows, but the ranking has more. */
+  | { status: "outside"; candidates_total: number; as_of: string; config_version: string }
+  /** Not ranked for this need at all today. */
+  | { status: "unranked"; candidates_total: number; as_of: string; config_version: string };
+
+/**
+ * Where a shortlisted player stands in today's ranking for the need they were
+ * added from, next to the snapshot. Only compares: every number it returns is
+ * copied from `current` (the API response), never derived.
+ */
+export function rankNow(snapshot: ShortlistSnapshot, current: ClubTargets | null): RankNow {
+  if (!current) return { status: "unavailable" };
+  const run = {
+    candidates_total: current.candidates_total,
+    as_of: current.as_of,
+    config_version: current.config_version,
+  };
+  const c = current.candidates.find((candidate) => candidate.player_id === snapshot.player.player_id);
+  if (c) {
+    return { status: c.rank === snapshot.rank ? "same" : "changed", rank: c.rank, score: c.score, ...run };
+  }
+  // Absent: either the response was cut off before them, or they aren't ranked.
+  return { status: current.candidates.length < current.candidates_total ? "outside" : "unranked", ...run };
+}

@@ -73,7 +73,25 @@ async function ShortlistsContent() {
                 </ul>
               </section>
             ) : (
-              <p className="text-fg-muted">You haven&apos;t made a shortlist yet.</p>
+              <section className="panel" aria-labelledby="no-lists">
+                <div className="flex flex-col gap-2 px-4 py-6">
+                  <h2 id="no-lists" className="font-semibold">
+                    No shortlists yet
+                  </h2>
+                  <p className="text-fg-muted">
+                    Name one above, or start one while browsing: &ldquo;Add to shortlist&rdquo; on a
+                    club&apos;s{" "}
+                    <Link href="/" className="link">
+                      ranked targets
+                    </Link>{" "}
+                    or a{" "}
+                    <Link href="/players" className="link">
+                      player&apos;s page
+                    </Link>{" "}
+                    can create a new list as it adds them.
+                  </p>
+                </div>
+              </section>
             )}
           </div>
         </div>

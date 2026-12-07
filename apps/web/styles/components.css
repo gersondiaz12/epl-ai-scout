@@ -628,6 +628,16 @@
     white-space: nowrap;
   }
 
+  /* A change worth noticing (e.g. a shortlisted player's rank moved). Neutral,
+     not good or bad: weight and a heavier edge, never colour alone. */
+  .tag[data-tone="changed"] {
+    color: var(--fg);
+    font-weight: 600;
+    border-color: var(--border-strong);
+    border-left: 3px solid var(--fg);
+    background: var(--surface);
+  }
+
   /* ---------- Severity: a need's band, always printed as a word ---------- */
 
   .severity {
