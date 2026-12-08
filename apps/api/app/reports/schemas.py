@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: claim values are in the fact's own unit
 
 
 class Claim(BaseModel):
@@ -19,7 +19,10 @@ class Claim(BaseModel):
 
     field: str = Field(description="The id of the fact this number comes from, exactly as given.")
     text: str = Field(description='The number exactly as written in the report, e.g. "63rd".')
-    value: float = Field(description="The fact's value that this number states.")
+    value: float = Field(
+        description="The value this number states, in the fact's own unit: 28000000 for "
+        '"€28.0m", 0.3 for "30%", 63 for "63rd", -4.5 for "-4.5".'
+    )
     quote: str = Field(description="The short phrase of the report containing the number.")
 
 
@@ -45,11 +48,10 @@ class ReportRequest(BaseModel):
 
 
 class ReportOut(BaseModel):
-    """A report answer. `validated` is false until the grounding validator exists
-    and passes a draft: an unvalidated report's numbers are not yet checked and
-    must not be shown as fact."""
+    """A report answer. Only "ready" carries a report, and only a report whose
+    every number passed the grounding validator (app.reports.validate)."""
 
-    status: Literal["unvalidated", "unavailable", "none"]
+    status: Literal["ready", "unavailable", "none"]
     validated: bool
     reason: str | None = None  # why it's unavailable
     cached: bool = False

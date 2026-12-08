@@ -1,17 +1,20 @@
-"""Report generation: trusted inputs, the cache, limits, attempts and the retry.
+"""Report generation: trusted inputs, the cache, limits, attempts, the
+grounding validator and the retry.
 
 1. The input comes only from the server: the club and need from the database,
    today's ranking from app.engines.targets, and that player's row of it
    (app.reports.facts). Nothing about the player comes from the request.
 2. The report key is (player, club, slot, facts_hash, model, prompt version,
-   schema version). A stored draft for the key is returned without a call.
+   schema version). A validated report for the key is returned without a call.
 3. Otherwise, under a per-user and a per-key advisory lock: check the rate
-   limits, call Claude, store the attempt, and retry once (naming what went
-   wrong) unless the API itself failed.
+   limits, call Claude, and run every schema-valid draft through
+   app.reports.validate. A draft passes only with no failures; it's then
+   stored in scouting_reports. A rejected draft is stored with each rejected
+   claim (and logged), and the call is retried once naming the failures. If
+   the retry fails too, the answer is "unavailable". An API error isn't
+   retried (the SDK already did).
 
-No grounding validator exists yet, so a draft that matches the schema is
-stored as "unvalidated" and returned with validated=False. Nothing here ever
-writes scouting_reports (validated reports only) or marks anything passed.
+No number from Claude reaches a scout unless the validator passed it.
 """
 
 import logging
@@ -30,10 +33,11 @@ from app.config import settings
 from app.engines.config import SLOTS
 from app.engines.inputs import read_league
 from app.engines.targets import club_targets
-from app.models import ReportAttempt
+from app.models import ReportAttempt, ReportRejectedClaim, ScoutingReport
 from app.reports.claude import PROMPT_VERSION, ReportWriter, WriterResult
 from app.reports.facts import build_facts, facts_hash
 from app.reports.schemas import SCHEMA_VERSION, ReportDraft, ReportOut
+from app.reports.validate import Failure, feedback, validate
 from app.routers.clubs import current_club
 
 log = logging.getLogger(__name__)
@@ -79,42 +83,40 @@ def subject(session: Session, club_slug: str, slot: str, player_id: int) -> Subj
     )
 
 
-# ---------- Cache ----------
+# ---------- Cache (validated reports only) ----------
 
 
-def cached(session: Session, s: Subject, model: str) -> ReportAttempt | None:
-    """The stored unvalidated draft for this key, if any."""
+def cached(session: Session, s: Subject, model: str) -> ScoutingReport | None:
     player_id, club_id, slot, fhash, model, prompt, schema = s.key(model)
     return session.scalar(
-        select(ReportAttempt).where(
-            ReportAttempt.validation_status == "unvalidated",
-            ReportAttempt.player_id == player_id,
-            ReportAttempt.club_id == club_id,
-            ReportAttempt.slot == slot,
-            ReportAttempt.facts_hash == fhash,
-            ReportAttempt.model_requested == model,
-            ReportAttempt.prompt_version == prompt,
-            ReportAttempt.schema_version == schema,
+        select(ScoutingReport).where(
+            ScoutingReport.player_id == player_id,
+            ScoutingReport.club_id == club_id,
+            ScoutingReport.slot == slot,
+            ScoutingReport.facts_hash == fhash,
+            ScoutingReport.model_requested == model,
+            ScoutingReport.prompt_version == prompt,
+            ScoutingReport.schema_version == schema,
         )
     )
 
 
-def from_attempt(a: ReportAttempt, *, cached: bool, facts: dict) -> ReportOut:
+def ready(r: ScoutingReport, *, cached: bool) -> ReportOut:
     return ReportOut(
-        status="unvalidated",
-        validated=False,
+        status="ready",
+        validated=r.validation_status == "passed",  # always, by constraint
         cached=cached,
-        report=ReportDraft.model_validate(a.draft),
-        facts=facts,
-        facts_hash=a.facts_hash,
-        attempt_id=a.id,
-        model_requested=a.model_requested,
-        model_served=a.model_served,
-        prompt_version=a.prompt_version,
-        schema_version=a.schema_version,
-        config_version=a.config_version,
-        as_of=a.as_of,
-        generated_at=a.created_at,
+        report=ReportDraft.model_validate(r.report),
+        facts=r.facts,
+        facts_hash=r.facts_hash,
+        attempt_id=r.attempt_id,
+        model_requested=r.model_requested,
+        model_served=r.model_served,
+        prompt_version=r.prompt_version,
+        schema_version=r.schema_version,
+        config_version=r.config_version,
+        as_of=r.as_of,
+        generated_at=r.created_at,
     )
 
 
@@ -179,49 +181,97 @@ def check_limits(session: Session, user_sub: str) -> None:
 # ---------- Generation ----------
 
 
-def record(
-    session: Session,
-    s: Subject,
-    user: Principal,
-    writer: ReportWriter,
-    generation_id: str,
-    number: int,
-    result: WriterResult,
-) -> ReportAttempt:
-    drafted = result.outcome == "drafted"
-    attempt = ReportAttempt(
-        generation_id=generation_id,
-        attempt_number=number,
-        user_sub=user.sub,
-        user_role=user.role,
-        player_id=s.player_id,
-        club_id=s.club_id,
-        slot=s.slot,
-        facts_hash=s.facts_hash,
-        config_version=s.config_version,
-        as_of=s.as_of,
-        prompt_version=PROMPT_VERSION,
-        schema_version=SCHEMA_VERSION,
-        model_requested=writer.model,
-        model_served=result.model_served if result.outcome != "api_error" else None,
-        # No validator yet: a schema-valid draft is never "passed".
-        validation_status="unvalidated" if drafted else result.outcome,
-        draft=result.draft.model_dump() if drafted and result.draft else None,
-        error_detail=None if drafted else (result.detail or result.outcome)[:500],
-        input_tokens=result.input_tokens,
-        output_tokens=result.output_tokens,
+@dataclass
+class Generation:
+    session: Session
+    s: Subject
+    user: Principal
+    writer: ReportWriter
+    id: str
+
+    def attempt(self, number: int, previous_failure: str | None) -> tuple[ReportAttempt, list]:
+        """Call Claude once, validate a draft, store the attempt (and, if it
+        passed, the report). Returns the attempt and its failures."""
+        result: WriterResult = self.writer.write(self.s.facts, previous_failure)
+        failures: list[Failure] = []
+        if result.outcome == "drafted" and result.draft is not None:
+            failures = validate(result.draft, self.s.facts)
+            status = "rejected" if failures else "passed"
+        else:
+            status = result.outcome
+        attempt = ReportAttempt(
+            generation_id=self.id,
+            attempt_number=number,
+            user_sub=self.user.sub,
+            user_role=self.user.role,
+            player_id=self.s.player_id,
+            club_id=self.s.club_id,
+            slot=self.s.slot,
+            facts_hash=self.s.facts_hash,
+            config_version=self.s.config_version,
+            as_of=self.s.as_of,
+            prompt_version=PROMPT_VERSION,
+            schema_version=SCHEMA_VERSION,
+            model_requested=self.writer.model,
+            model_served=result.model_served if status != "api_error" else None,
+            validation_status=status,
+            draft=result.draft.model_dump() if result.draft is not None else None,
+            error_detail=None if status == "passed" else _detail(result, failures),
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            rejected_claims=[_row(f) for f in failures],
+        )
+        self.session.add(attempt)
+        self.session.flush()
+        log.info(
+            "report attempt %s/%s player %s %s: %s",
+            self.id, number, self.s.player_id, self.s.slot, status,
+        )  # fmt: skip
+        for f in failures:
+            log.warning(
+                "report claim rejected (attempt %s): %s field=%s wrote=%r expected=%s: %s",
+                attempt.id, f.code, f.field, f.written_text, f.expected_value, f.offending_text,
+            )  # fmt: skip
+        if status == "passed":
+            self.session.add(
+                ScoutingReport(
+                    player_id=self.s.player_id,
+                    club_id=self.s.club_id,
+                    slot=self.s.slot,
+                    facts_hash=self.s.facts_hash,
+                    facts=self.s.facts,
+                    config_version=self.s.config_version,
+                    as_of=self.s.as_of,
+                    prompt_version=PROMPT_VERSION,
+                    schema_version=SCHEMA_VERSION,
+                    model_requested=self.writer.model,
+                    model_served=result.model_served,
+                    validation_status="passed",
+                    attempt_id=attempt.id,
+                    report=result.draft.model_dump(),
+                    created_by=self.user.sub,
+                )
+            )
+        self.session.commit()
+        return attempt, failures
+
+
+def _detail(result: WriterResult, failures: list[Failure]) -> str:
+    if failures:
+        return f"{len(failures)} failed check(s): " + ", ".join(sorted({f.code for f in failures}))
+    return (result.detail or result.outcome)[:500]
+
+
+def _row(f: Failure) -> ReportRejectedClaim:
+    return ReportRejectedClaim(
+        code=f.code,
+        field=f.field,
+        written_text=f.written_text,
+        claimed_value=f.claimed_value,
+        expected_value=f.expected_value,
+        offending_text=f.offending_text[:600],
+        detail=f.detail[:500],
     )
-    session.add(attempt)
-    session.commit()
-    log.info(
-        "report attempt %s/%s for player %s %s: %s",
-        generation_id,
-        number,
-        s.player_id,
-        s.slot,
-        attempt.validation_status,
-    )
-    return attempt
 
 
 FAILURE_NOTES = {
@@ -238,31 +288,30 @@ def generate(
         return unavailable("not_configured", s)
     hit = cached(session, s, writer.model)
     if hit is not None:
-        return from_attempt(hit, cached=True, facts=s.facts)
+        return ready(hit, cached=True)
 
     key = "|".join(map(str, s.key(writer.model)))
     with advisory_locks(session, (USER_LOCK, user.sub), (KEY_LOCK, key)):
         session.expire_all()
         hit = cached(session, s, writer.model)  # written while we waited
         if hit is not None:
-            return from_attempt(hit, cached=True, facts=s.facts)
+            return ready(hit, cached=True)
         check_limits(session, user.sub)
 
-        generation_id = str(uuid.uuid4())
-        result = writer.write(s.facts)
-        attempt = record(session, s, user, writer, generation_id, 1, result)
-        if result.outcome == "api_error":  # the SDK already retried
-            return unavailable("busy", s)
-        if result.outcome != "drafted":
-            result = writer.write(s.facts, previous_failure=FAILURE_NOTES[result.outcome])
-            attempt = record(session, s, user, writer, generation_id, 2, result)
-        if result.outcome == "drafted":
-            return from_attempt(attempt, cached=False, facts=s.facts)
-        return unavailable("busy" if result.outcome == "api_error" else result.outcome, s)
+        gen = Generation(session, s, user, writer, str(uuid.uuid4()))
+        attempt, failures = gen.attempt(1, None)
+        status = attempt.validation_status
+        if status not in ("passed", "api_error"):
+            note = feedback(failures) if failures else FAILURE_NOTES[status]
+            attempt, failures = gen.attempt(2, note)
+            status = attempt.validation_status
+        if status == "passed":
+            return ready(cached(session, s, writer.model), cached=False)
+        return unavailable("busy" if status == "api_error" else status, s)
 
 
 def lookup(session: Session, writer_model: str, s: Subject) -> ReportOut:
     hit = cached(session, s, writer_model)
     if hit is None:
         return ReportOut(status="none", validated=False, facts_hash=s.facts_hash)
-    return from_attempt(hit, cached=True, facts=s.facts)
+    return ready(hit, cached=True)

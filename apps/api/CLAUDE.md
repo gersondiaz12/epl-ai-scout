@@ -132,7 +132,7 @@
 
 ## Scouting reports (`app/reports/`, `POST /reports`, `GET /reports/lookup`)
 
-Plan: `~/.claude/plans/typed-exploring-quail.md`. **No grounding validator yet:** a schema-valid draft is stored as `unvalidated` and returned with `validated: false`. Nothing marks a draft `passed` or writes `scouting_reports` until the validator exists and passes it.
+Plan: `~/.claude/plans/typed-exploring-quail.md`. **No number from Claude reaches a scout unless the grounding validator passed it.** A passed draft becomes a `scouting_reports` row. A rejected one is stored with every failure and retried once, naming them. If the retry fails too, the answer is `unavailable`. (`unvalidated` attempts exist only from before the validator; they're never served.)
 
 - **Input (`facts.py`, pure):**
   - The input is one player's row of today's `club_targets` (no limit) plus the need. Each value has a field id, numbers carry a unit and decimal places, and values are rounded once to the precision the web app shows.
@@ -146,11 +146,20 @@ Plan: `~/.claude/plans/typed-exploring-quail.md`. **No grounding validator yet:*
   - `stop_reason` is classified before parsing: `refusal` → refused, `max_tokens` → truncated, schema mismatch → unparseable, HTTP or connection error → api_error.
   - Facts go inside `<facts>`. The system prompt says text in them is data, never instructions.
   - `PROMPT_VERSION` and `SCHEMA_VERSION` are in the cache key, so bump them when the prompt or `ReportDraft` changes.
+- **Validator (`validate.py`, pure):** it returns every failure, not just the first.
+  - Prose rules: numbers in words (except "one of"), dates and seasons, links or markup, and any digit it can't read are all failures. "per 90" is a unit.
+  - Every number written in digits needs a claim with exactly that text, as often as it appears. Each claim's quote must be in the prose and contain the number.
+  - Each claim must cite a numeric fact id, and its text must parse to its value. The unit and scale must suit the field: € (with m/k/bn) only for EUR, % only for fractions, ordinals only for percentiles and ranks, # only for ranks.
+  - Precision: no finer than the fact, and at most one decimal place coarser, except EUR.
+  - A written sign must match the fact's sign.
+  - The quote must not name the style match for the player's own number, or the other way round (`wrong_subject`).
+  - **Tolerance:** |written − fact| ≤ 0.5 × 10^−decimals written, in the fact's unit after scaling, plus 1e−9. Integers must be exact.
+  - Every code must be in `REJECTION_CODES`, and a test checks this. Add a code with a migration (`0013` added `wrong_subject`).
 - **Flow (`service.py`):**
   1. Check the inputs on the server (the slot, the club this season, and that the player is a ranked candidate, else 404). Extra request fields → 422.
-  2. Return the cached `unvalidated` attempt for the key if there is one. The key is player, club, slot, `facts_hash`, model, prompt version and schema version, and it has a unique partial index.
+  2. Return the cached `scouting_reports` row for the key if there is one. The key is player, club, slot, `facts_hash`, model, prompt version and schema version.
   3. Otherwise take a per-user and a per-key advisory lock on a separate connection, re-check the cache, and check the rate limits.
-  4. Call Claude and store the attempt. Retry once with the failure named, except after an `api_error` (the SDK has already retried).
+  4. Call Claude, validate, and store the attempt (with `report_rejected_claims` and a warning log line per failure). Retry once with the failures named, except after an `api_error` (the SDK has already retried).
 - **Limits:** counted from `report_attempts` by distinct `generation_id`: `REPORT_LIMIT_PER_HOUR` (10) and `REPORT_LIMIT_PER_DAY` (30) per user, and `REPORT_LIMIT_GLOBAL_PER_DAY` (300) in total. Over a limit → 429 with `Retry-After`. Cache hits are free.
 - **Key:**
   - `ANTHROPIC_API_KEY` is a `SecretStr` in `apps/api/.env`, which the user edits.
@@ -161,7 +170,7 @@ Plan: `~/.claude/plans/typed-exploring-quail.md`. **No grounding validator yet:*
   - **`report_rejected_claims`:** for the validator.
   - **`scouting_reports`:** validated reports only. A composite FK on `(attempt_id, 'passed')` enforces it.
   - **JSONB that may be empty** uses `JSONB(none_as_null=True)`; otherwise Python `None` is stored as JSON `null` and slips past `IS NOT NULL` checks.
-- **Tests:** `test_report_facts.py`, `test_report_writer.py` (a fake SDK client, no network) and `test_reports_api.py` (a fake writer via `get_report_writer`, including the concurrency test).
+- **Tests:** `test_report_validate.py` (deliberately wrong reports), `test_report_facts.py`, `test_report_writer.py` (a fake SDK client, no network) and `test_reports_api.py` (a fake writer via `get_report_writer`, including the concurrency test).
 
 ## Gotchas
 

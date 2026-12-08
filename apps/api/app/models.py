@@ -773,6 +773,7 @@ REJECTION_CODES = (
     "too_coarse",  # fewer decimals than the field allows
     "wrong_scale",  # a unit or scale the field doesn't allow (e.g. € on a percentile)
     "wrong_sign",  # a gap written with the wrong sign
+    "wrong_subject",  # a number quoted about the wrong player (e.g. the style match)
 )
 
 

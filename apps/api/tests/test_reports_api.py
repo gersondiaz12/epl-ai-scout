@@ -1,7 +1,7 @@
 """POST /reports and GET /reports/lookup against the fixture FPL league
 (Arsenal's ST need, as in test_engine_targets.test_endpoint), with Claude
-replaced by a fake writer. Nothing is ever marked validated: there's no
-grounding validator yet."""
+replaced by a fake writer. Every draft goes through the grounding validator;
+only a passed draft becomes a report."""
 
 from datetime import UTC, datetime
 
@@ -12,7 +12,14 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.ingest.fpl import load
 from app.main import app
-from app.models import Player, PlayerPosition, ReportAttempt, ScoutingReport, SourceSnapshot
+from app.models import (
+    Player,
+    PlayerPosition,
+    ReportAttempt,
+    ReportRejectedClaim,
+    ScoutingReport,
+    SourceSnapshot,
+)
 from app.reports.claude import WriterResult, get_report_writer
 from app.reports.schemas import ReportDraft
 from tests import fpl_payload as fpl
@@ -42,7 +49,56 @@ class FakeWriter:
 
     def write(self, facts, previous_failure=None):
         self.calls.append((facts, previous_failure))
-        return self.results.pop(0)
+        r = self.results.pop(0)
+        return r(facts) if callable(r) else r
+
+
+def grounded(facts):
+    """A draft citing the real rank from the facts it was given."""
+    rank = facts["values"]["decision.rank"]
+    return WriterResult(
+        "drafted",
+        ReportDraft.model_validate(
+            {
+                "headline": f"Ranked #{rank} for the need.",
+                "summary": "A strong fit.",
+                "strengths": ["Fits."],
+                "concerns": [],
+                "claims": [
+                    {
+                        "field": "decision.rank",
+                        "text": f"#{rank}",
+                        "value": rank,
+                        "quote": f"Ranked #{rank}",
+                    }
+                ],
+            }
+        ),
+        "claude-opus-5-5",
+        1000,
+        300,
+    )
+
+
+def invented(facts):
+    """A draft with a statistic the facts don't have."""
+    return WriterResult(
+        "drafted",
+        ReportDraft.model_validate(
+            {
+                "headline": "A strong fit.",
+                "summary": "He has scored 12 goals.",
+                "strengths": ["Fits."],
+                "concerns": [],
+                "claims": [
+                    {"field": "player.goals", "text": "12", "value": 12, "quote": "scored 12 goals"}
+                ],
+            }
+        ),
+        "claude-opus-5-5",
+        1000,
+        300,
+    )
 
 
 @pytest.fixture
@@ -124,7 +180,7 @@ def test_inputs_are_checked_on_the_server(api, league, use_writer):  # noqa: F81
     assert writer.calls == []
 
 
-def test_a_draft_is_stored_unvalidated_and_then_served_from_cache(
+def test_a_passed_draft_is_stored_as_a_report_and_then_served_from_cache(
     api,  # noqa: F811
     league,
     use_writer,
@@ -134,20 +190,20 @@ def test_a_draft_is_stored_unvalidated_and_then_served_from_cache(
     r = ask(api, league["Forward"])
     assert r.status_code == 200, r.text
     out = r.json()
-    assert out["status"] == "unvalidated" and out["validated"] is False
+    assert out["status"] == "ready" and out["validated"] is True
     assert out["cached"] is False
     assert out["report"]["headline"] == "A strong fit."
     assert out["facts"]["values"]["player.name"] == "Forward Test"
     assert out["model_requested"] == out["model_served"] == "claude-opus-5-5"
-    assert out["prompt_version"] == "r1" and out["schema_version"] == 1
+    assert out["prompt_version"] == "r2" and out["schema_version"] == 2
 
     # The input was built on the server: the facts the writer got are the ones returned.
     assert writer.calls[0][0] == out["facts"]
 
     [a] = attempts(session_factory)
-    assert (a.user_sub, a.user_role, a.validation_status) == ("user-a", "scout", "unvalidated")
+    assert (a.user_sub, a.user_role, a.validation_status) == ("user-a", "scout", "passed")
     assert a.draft["headline"] == "A strong fit." and a.facts_hash == out["facts_hash"]
-    assert reports_count(session_factory) == 0  # nothing is validated yet
+    assert reports_count(session_factory) == 1
 
     again = ask(api, league["Forward"], user="user-b")
     assert again.json()["cached"] is True and again.json()["attempt_id"] == a.id
@@ -158,7 +214,7 @@ def test_a_draft_is_stored_unvalidated_and_then_served_from_cache(
         headers=bearer(token()),
         params={"player_id": league["Forward"], "club_slug": "arsenal", "slot": "ST"},
     )
-    assert look.json()["status"] == "unvalidated" and look.json()["validated"] is False
+    assert look.json()["status"] == "ready" and look.json()["validated"] is True
 
 
 def test_lookup_never_generates(api, league, use_writer):  # noqa: F811
@@ -184,11 +240,11 @@ def test_a_failed_attempt_is_stored_and_retried_once_naming_the_failure(
         )
     )
     out = ask(api, league["Forward"]).json()
-    assert out["status"] == "unvalidated" and out["model_served"] == "claude-opus-5"
+    assert out["status"] == "ready" and out["model_served"] == "claude-opus-5"
     assert writer.calls[1][1] == "it was declined."
     a1, a2 = attempts(session_factory)
     assert (a1.attempt_number, a1.validation_status, a1.draft) == (1, "refused", None)
-    assert (a2.attempt_number, a2.validation_status) == (2, "unvalidated")
+    assert (a2.attempt_number, a2.validation_status) == (2, "passed")
     assert a1.generation_id == a2.generation_id
 
 
@@ -287,3 +343,69 @@ def test_concurrent_requests_for_one_report_make_one_call(
     assert len(writer.calls) == 1
     assert sorted(r["cached"] for r in results.values()) == [False, True]
     assert len(attempts(session_factory)) == 1
+
+
+# ---------- The grounding validator in the flow ----------
+
+
+def test_a_grounded_number_passes(api, league, use_writer, session_factory):  # noqa: F811
+    use_writer(FakeWriter(grounded))
+    out = ask(api, league["Forward"]).json()
+    assert out["status"] == "ready" and out["validated"] is True
+    rank = out["facts"]["values"]["decision.rank"]
+    assert out["report"]["headline"] == f"Ranked #{rank} for the need."
+    assert reports_count(session_factory) == 1
+
+
+def test_a_rejected_draft_is_logged_and_retried_naming_its_failures(
+    api,  # noqa: F811
+    league,
+    use_writer,
+    session_factory,
+    caplog,
+):
+    writer = use_writer(FakeWriter(invented, grounded))
+    with caplog.at_level("WARNING", logger="app.reports.service"):
+        out = ask(api, league["Forward"]).json()
+    assert out["status"] == "ready" and out["validated"] is True
+    # The retry named the failure.
+    note = writer.calls[1][1]
+    assert 'unknown_field: field player.goals, wrote "12"' in note
+    # The offending claim was logged.
+    assert any("unknown_field" in r.message and "player.goals" in r.message for r in caplog.records)
+    a1, a2 = attempts(session_factory)
+    assert (a1.validation_status, a2.validation_status) == ("rejected", "passed")
+    with session_factory() as db:
+        [row] = db.scalars(select(ReportRejectedClaim)).all()
+    assert row.attempt_id == a1.id
+    assert (row.code, row.field, row.written_text, row.claimed_value) == (
+        "unknown_field",
+        "player.goals",
+        "12",
+        12,
+    )
+    assert a1.draft["summary"] == "He has scored 12 goals."  # kept for audit
+    with session_factory() as s:
+        [report] = s.scalars(select(ScoutingReport)).all()
+        assert report.attempt_id == a2.id
+
+
+def test_two_rejected_drafts_mean_unavailable_and_nothing_is_shown(
+    api,  # noqa: F811
+    league,
+    use_writer,
+    session_factory,
+):
+    use_writer(FakeWriter(invented, invented))
+    out = ask(api, league["Forward"]).json()
+    assert (out["status"], out["validated"], out["reason"]) == ("unavailable", False, "rejected")
+    assert out["report"] is None
+    assert [a.validation_status for a in attempts(session_factory)] == ["rejected", "rejected"]
+    assert reports_count(session_factory) == 0
+    # Nothing cached: the lookup still finds no report.
+    look = api.get(
+        "/reports/lookup",
+        headers=bearer(token()),
+        params={"player_id": league["Forward"], "club_slug": "arsenal", "slot": "ST"},
+    )
+    assert look.json()["status"] == "none"

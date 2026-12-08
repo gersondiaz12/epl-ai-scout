@@ -1,8 +1,9 @@
 """Scouting reports for signed-in users (scouts and operators).
 
-POST /reports returns the stored draft for this player, need and data version,
-or generates one. GET /reports/lookup only reads, never calls Claude. Until the
-grounding validator exists, every report is `validated: false`.
+POST /reports returns the validated report for this player, need and data
+version, or generates one; GET /reports/lookup only reads, never calls Claude.
+A report is returned only after every number in it passed the grounding
+validator (app.reports.validate); otherwise the answer is "unavailable".
 """
 
 from typing import Annotated

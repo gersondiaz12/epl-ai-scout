@@ -26,7 +26,7 @@ from app.reports.schemas import ReportDraft
 
 log = logging.getLogger(__name__)
 
-PROMPT_VERSION = "r1"
+PROMPT_VERSION = "r2"
 MAX_TOKENS = 8000
 TIMEOUT_S = 120.0
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -45,7 +45,11 @@ Use only the facts you are given, inside <facts>. Each fact has an id. The \
 to its decimal places (you may round it). Euro values may be written as e.g. \
 €28.0m; fractions may be written as percentages.
 - List every number you write in `claims`: the fact id, the number exactly as \
-written, the value it states, and the short phrase containing it.
+written, the value it states in the fact's own unit, and the short phrase \
+containing it. Every number is checked against the facts, and a report with \
+any number that doesn't match is rejected.
+- Attach each number to the right person: the player's own numbers to the \
+player, and the style match's numbers to the style match.
 - Don't write dates, seasons, or numbers in words, and don't calculate new \
 numbers: differences you may need are given as `derived` facts.
 - If a component has a `missing` code, say that the data was missing rather \
