@@ -1,7 +1,7 @@
 import "server-only";
 import { headers } from "next/headers";
 import { auth } from "./auth";
-import type { OperatorStatus } from "./types";
+import type { OperatorStatus, ScoutingReport } from "./types";
 
 /**
  * Calls to FastAPI's protected routes, as the signed-in user. Each request
@@ -36,4 +36,43 @@ async function authGet<T>(path: string): Promise<T> {
 /** Operators only (FastAPI answers 403 otherwise). */
 export function getOperatorStatus(): Promise<OperatorStatus> {
   return authGet<OperatorStatus>("/operator/status");
+}
+
+export type ReportSubject = { playerId: number; clubSlug: string; slot: string };
+
+/** The validated report for this player and need, if one exists. Never generates one. */
+export function lookupReport({ playerId, clubSlug, slot }: ReportSubject): Promise<ScoutingReport> {
+  const q = new URLSearchParams({ player_id: String(playerId), club_slug: clubSlug, slot });
+  return authGet<ScoutingReport>(`/reports/lookup?${q}`);
+}
+
+export type CreateReportResult =
+  | { ok: true; report: ScoutingReport }
+  | { ok: false; status: number; retryAfter: number | null };
+
+/**
+ * Ask FastAPI for the report: the cached one, or a new one written by Claude
+ * and checked by the grounding validator (can take a minute). Only ids go in;
+ * FastAPI builds the input from its own ranking.
+ */
+export async function createReport({
+  playerId,
+  clubSlug,
+  slot,
+}: ReportSubject): Promise<CreateReportResult> {
+  const response = await fetch(`${API_URL}/reports`, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      authorization: `Bearer ${await apiToken()}`,
+    },
+    body: JSON.stringify({ player_id: playerId, club_slug: clubSlug, slot }),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const retry = Number(response.headers.get("retry-after"));
+    return { ok: false, status: response.status, retryAfter: Number.isFinite(retry) && retry > 0 ? retry : null };
+  }
+  return { ok: true, report: (await response.json()) as ScoutingReport };
 }

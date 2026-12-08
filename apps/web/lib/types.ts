@@ -393,3 +393,44 @@ export type ShortlistSnapshot = {
   weights: Record<string, number>;
   components: Target["components"];
 };
+
+/** One number in a scouting report and the fact it came from (app/reports/schemas.py). */
+export type ReportClaim = { field: string; text: string; value: number; quote: string };
+
+export type ReportDraft = {
+  headline: string;
+  summary: string;
+  strengths: string[];
+  concerns: string[];
+  claims: ReportClaim[];
+};
+
+/** Exactly what Claude saw (app/reports/facts.py): values by field id, and each number's unit. */
+export type ReportFacts = {
+  v: number;
+  season: string;
+  config_version: string;
+  style_build_id: number | null;
+  valuation_model_version: string | null;
+  values: Record<string, string | number | boolean | null>;
+  units: Record<string, { unit: string; places: number }>;
+};
+
+/** POST /reports and GET /reports/lookup. Only "ready" carries a report, and only a validated one. */
+export type ScoutingReport = {
+  status: "ready" | "unavailable" | "none";
+  validated: boolean;
+  reason: string | null;
+  cached: boolean;
+  report: ReportDraft | null;
+  facts: ReportFacts | null;
+  facts_hash: string | null;
+  attempt_id: number | null;
+  model_requested: string | null;
+  model_served: string | null;
+  prompt_version: string | null;
+  schema_version: number | null;
+  config_version: string | null;
+  as_of: string | null;
+  generated_at: string | null;
+};

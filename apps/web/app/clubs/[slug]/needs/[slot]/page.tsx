@@ -103,6 +103,14 @@ function CandidateCard({
                 onLists={shortlisting.onLists.get(r.player_id) ?? []}
                 returnTo={shortlisting.returnTo}
               />
+            ) : null}
+            {shortlisting.signedIn ? (
+              <Link
+                href={`/clubs/${shortlisting.need.club}/needs/${shortlisting.need.slot}/report/${r.player_id}`}
+                className="link text-xs"
+              >
+                Scouting report
+              </Link>
             ) : (
               <Link href={shortlisting.signInHref} className="link text-xs">
                 Sign in to shortlist
