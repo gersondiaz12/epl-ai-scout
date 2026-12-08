@@ -1,0 +1,66 @@
+"""The typed output Claude must return (structured outputs) and the report API.
+
+Every field is required (structured outputs cap optional fields), there's no
+free-form "reasoning" field (it can trigger a reasoning_extraction refusal),
+and lengths are checked by the validator, not the schema (the API doesn't
+enforce minLength/maxItems).
+"""
+
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+SCHEMA_VERSION = 1
+
+
+class Claim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    field: str = Field(description="The id of the fact this number comes from, exactly as given.")
+    text: str = Field(description='The number exactly as written in the report, e.g. "63rd".')
+    value: float = Field(description="The fact's value that this number states.")
+    quote: str = Field(description="The short phrase of the report containing the number.")
+
+
+class ReportDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    headline: str = Field(description="One sentence.")
+    summary: str = Field(description="Two to four sentences.")
+    strengths: list[str] = Field(description="One to three short points.")
+    concerns: list[str] = Field(description="Zero to three short points.")
+    claims: list[Claim] = Field(description="Every number written anywhere in the report.")
+
+
+# ---------- API ----------
+
+
+class ReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    player_id: int = Field(gt=0)
+    club_slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    slot: str = Field(min_length=2, max_length=2)
+
+
+class ReportOut(BaseModel):
+    """A report answer. `validated` is false until the grounding validator exists
+    and passes a draft: an unvalidated report's numbers are not yet checked and
+    must not be shown as fact."""
+
+    status: Literal["unvalidated", "unavailable", "none"]
+    validated: bool
+    reason: str | None = None  # why it's unavailable
+    cached: bool = False
+    report: ReportDraft | None = None
+    facts: dict | None = None  # exactly what Claude saw
+    facts_hash: str | None = None
+    attempt_id: int | None = None
+    model_requested: str | None = None
+    model_served: str | None = None
+    prompt_version: str | None = None
+    schema_version: int | None = None
+    config_version: str | None = None
+    as_of: date | None = None
+    generated_at: datetime | None = None

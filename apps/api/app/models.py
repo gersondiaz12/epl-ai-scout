@@ -750,6 +750,7 @@ SCOUT_ROLES = ("scout", "operator")  # app/auth.py ROLES
 # What happened to one draft. Only "passed" drafts become a ScoutingReport.
 VALIDATION_STATUSES = (
     "passed",  # every number grounded in the supplied facts
+    "unvalidated",  # a schema-valid draft not yet checked (before the validator exists)
     "rejected",  # parsed, but the validator rejected at least one claim
     "refused",  # stop_reason "refusal"
     "truncated",  # stop_reason "max_tokens"
@@ -828,7 +829,7 @@ class ReportAttempt(Base):
             "(model_served IS NULL) = (validation_status = 'api_error')", name="model_served"
         ),
         CheckConstraint(
-            "validation_status NOT IN ('passed', 'rejected')"
+            "validation_status NOT IN ('passed', 'rejected', 'unvalidated')"
             " OR (draft IS NOT NULL AND jsonb_typeof(draft) = 'object')",
             name="draft_when_validated",
         ),
@@ -838,6 +839,19 @@ class ReportAttempt(Base):
         # Lets scouting_reports require, by foreign key, that its attempt passed.
         UniqueConstraint("id", "validation_status", name="uq_report_attempts_id_status"),
         Index("ix_report_attempts_user_created", "user_sub", "created_at"),
+        # The unvalidated-draft cache: at most one per report key.
+        Index(
+            "uq_report_attempts_unvalidated_key",
+            "player_id",
+            "club_id",
+            "slot",
+            "facts_hash",
+            "model_requested",
+            "prompt_version",
+            "schema_version",
+            unique=True,
+            postgresql_where=text("validation_status = 'unvalidated'"),
+        ),
         Index("ix_report_attempts_created", "created_at"),
     )
 

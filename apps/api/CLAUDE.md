@@ -130,17 +130,38 @@
 - FastAPI never holds `BETTER_AUTH_SECRET` or any signing key. Tests sign with a local Ed25519 key and override `get_key_resolver`.
 - **Migrations:** Alembic ignores every schema but `public` (`include_name` in `migrations/env.py`), so it never touches apps/web's `auth` schema.
 
-## Scouting reports (tables only so far; plan: `~/.claude/plans/typed-exploring-quail.md`)
+## Scouting reports (`app/reports/`, `POST /reports`, `GET /reports/lookup`)
 
-- **`report_attempts`:** one row per Claude call, made for a signed-in user (`user_sub` = JWT `sub`, plus `user_role`; no FK, since apps/web owns users).
-  - Each row records `validation_status` (`VALIDATION_STATUSES`), `model_requested`/`model_served`, `prompt_version`, `schema_version`, `facts_hash` (the data version) and the draft.
-  - Attempts 1 and 2 share a `generation_id`.
-  - Rate limits will count these rows.
-- **`report_rejected_claims`:** one row per thing the validator rejected (`REJECTION_CODES`), with the field, the written text, the claimed and expected values, and the offending text.
-- **`scouting_reports`:** validated reports only. The composite FK `(attempt_id, validation_status='passed')` makes a report impossible without a passed attempt.
-  - It stores the exact `facts` Claude saw.
-  - The cache key is unique: player, club, slot, `facts_hash`, model, prompt version and schema version.
-- **JSONB that may be empty** uses `JSONB(none_as_null=True)`; otherwise Python `None` is stored as JSON `null` and slips past `IS NOT NULL` checks.
+Plan: `~/.claude/plans/typed-exploring-quail.md`. **No grounding validator yet:** a schema-valid draft is stored as `unvalidated` and returned with `validated: false`. Nothing marks a draft `passed` or writes `scouting_reports` until the validator exists and passes it.
+
+- **Input (`facts.py`, pure):**
+  - The input is one player's row of today's `club_targets` (no limit) plus the need. Each value has a field id, numbers carry a unit and decimal places, and values are rounded once to the precision the web app shows.
+  - Never sent: reason strings, `ranking_note`, other candidates, or internals (`bargain_log`, `saturation`, distances).
+  - Gaps the prose may need are `derived.*` facts, computed in Python.
+  - Names are sanitised (no control characters, `<>{}[]`, backticks or backslashes; at most 80 characters).
+  - `facts_hash` is the data version. The ranking date is not in it.
+- **Claude (`claude.py`, the only module that talks to the API):**
+  - The call is a single `client.beta.messages.create`: model `report_model` (default `claude-opus-5-5`), effort `medium`, `output_config.format` from `transform_schema(ReportDraft)`, and refusal fallback `"default"`.
+  - No tools, MCP or server tools are passed, and there's no second turn.
+  - `stop_reason` is classified before parsing: `refusal` → refused, `max_tokens` → truncated, schema mismatch → unparseable, HTTP or connection error → api_error.
+  - Facts go inside `<facts>`. The system prompt says text in them is data, never instructions.
+  - `PROMPT_VERSION` and `SCHEMA_VERSION` are in the cache key, so bump them when the prompt or `ReportDraft` changes.
+- **Flow (`service.py`):**
+  1. Check the inputs on the server (the slot, the club this season, and that the player is a ranked candidate, else 404). Extra request fields → 422.
+  2. Return the cached `unvalidated` attempt for the key if there is one. The key is player, club, slot, `facts_hash`, model, prompt version and schema version, and it has a unique partial index.
+  3. Otherwise take a per-user and a per-key advisory lock on a separate connection, re-check the cache, and check the rate limits.
+  4. Call Claude and store the attempt. Retry once with the failure named, except after an `api_error` (the SDK has already retried).
+- **Limits:** counted from `report_attempts` by distinct `generation_id`: `REPORT_LIMIT_PER_HOUR` (10) and `REPORT_LIMIT_PER_DAY` (30) per user, and `REPORT_LIMIT_GLOBAL_PER_DAY` (300) in total. Over a limit → 429 with `Retry-After`. Cache hits are free.
+- **Key:**
+  - `ANTHROPIC_API_KEY` is a `SecretStr` in `apps/api/.env`, which the user edits.
+  - When it's unset, the endpoint answers `unavailable` / `not_configured` and makes no call.
+  - It never reaches apps/web: `test_apps_web_never_mentions_the_anthropic_key` checks.
+- **Tables:**
+  - **`report_attempts`:** one row per call, with `user_sub`, `user_role`, `validation_status`, `model_requested`/`model_served`, prompt and schema versions, the draft and token counts.
+  - **`report_rejected_claims`:** for the validator.
+  - **`scouting_reports`:** validated reports only. A composite FK on `(attempt_id, 'passed')` enforces it.
+  - **JSONB that may be empty** uses `JSONB(none_as_null=True)`; otherwise Python `None` is stored as JSON `null` and slips past `IS NOT NULL` checks.
+- **Tests:** `test_report_facts.py`, `test_report_writer.py` (a fake SDK client, no network) and `test_reports_api.py` (a fake writer via `get_report_writer`, including the concurrency test).
 
 ## Gotchas
 

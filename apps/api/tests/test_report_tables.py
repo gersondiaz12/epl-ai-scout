@@ -234,3 +234,16 @@ def test_a_validated_draft_must_be_a_json_object_even_from_raw_sql(db) -> None:
             text("UPDATE report_attempts SET draft = 'null'::jsonb WHERE id = :id"), {"id": a.id}
         )
     session.rollback()
+
+
+def test_unvalidated_drafts_are_kept_one_per_key_and_never_back_a_report(db) -> None:
+    session, player_id, club_id = db
+    refused(session, attempt(player_id, club_id, validation_status="unvalidated", draft=None))
+    a = attempt(player_id, club_id, validation_status="unvalidated")
+    session.add(a)
+    session.commit()
+    refused(session, attempt(player_id, club_id, validation_status="unvalidated"))
+    refused(session, report(player_id, club_id, a.id))
+    # A new data version is a new key.
+    session.add(attempt(player_id, club_id, validation_status="unvalidated", facts_hash="c" * 64))
+    session.commit()

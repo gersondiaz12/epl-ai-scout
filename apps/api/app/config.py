@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -25,6 +25,15 @@ class Settings(BaseSettings):
     auth_jwks_url: str = "http://localhost:3000/api/auth/jwks"
     auth_jwt_issuer: str = "http://localhost:3000"
     auth_jwt_audience: str = "epl-ai-scout-api"
+    # Scouting reports (app/reports). The key lives only here, in apps/api: it is
+    # never logged, returned, or sent to apps/web. Unset means reports are off.
+    anthropic_api_key: SecretStr | None = None
+    report_model: str = "claude-opus-5-5"
+    # Generations (Claude calls; cached reports are free) per signed-in user,
+    # and for everyone together as a cost guard.
+    report_limit_per_hour: int = 10
+    report_limit_per_day: int = 30
+    report_limit_global_per_day: int = 300
 
     @model_validator(mode="after")
     def _default_test_database(self) -> "Settings":
