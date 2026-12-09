@@ -22,7 +22,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import func, select, text
@@ -290,9 +290,12 @@ def generate(
     if hit is not None:
         return ready(hit, cached=True)
 
-    key = "|".join(map(str, s.key(writer.model)))
+    key = lock_key(s, writer.model)
     with advisory_locks(session, (USER_LOCK, user.sub), (KEY_LOCK, key)):
-        session.expire_all()
+        # End the read transaction begun before the lock: rows written from here
+        # get a now() after the lock, which lookup() uses to tell this run's
+        # attempts from older ones. Committing also expires what we'd read.
+        session.commit()
         hit = cached(session, s, writer.model)  # written while we waited
         if hit is not None:
             return ready(hit, cached=True)
@@ -310,8 +313,73 @@ def generate(
         return unavailable("busy" if status == "api_error" else status, s)
 
 
+RETRYABLE = ("rejected", "refused", "truncated", "unparseable")
+
+
+def lock_key(s: Subject, model: str) -> str:
+    return "|".join(map(str, s.key(model)))
+
+
+def running_since(session: Session, key: str) -> datetime | None:
+    """When the generation for this key that's running now took its advisory
+    lock (held in generate() for the whole call), or None if none is running.
+    The lock connection runs nothing else while it holds the lock, so its last
+    state change is the lock. Read-only."""
+    return session.scalar(
+        text(
+            "SELECT a.state_change FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
+            " WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 2 AND l.classid = :s"
+            " AND l.objid = (hashtext(:k)::bigint & 4294967295)::text::oid"
+            " AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+            " LIMIT 1"
+        ),
+        {"s": KEY_LOCK, "k": key},
+    )
+
+
+def latest_attempt(session: Session, s: Subject, model: str) -> ReportAttempt | None:
+    player_id, club_id, slot, fhash, model, prompt, schema = s.key(model)
+    return session.scalar(
+        select(ReportAttempt)
+        .where(
+            ReportAttempt.player_id == player_id,
+            ReportAttempt.club_id == club_id,
+            ReportAttempt.slot == slot,
+            ReportAttempt.facts_hash == fhash,
+            ReportAttempt.model_requested == model,
+            ReportAttempt.prompt_version == prompt,
+            ReportAttempt.schema_version == schema,
+        )
+        .order_by(ReportAttempt.id.desc())
+        .limit(1)
+    )
+
+
 def lookup(session: Session, writer_model: str, s: Subject) -> ReportOut:
+    """The validated report, or the stored state of the latest generation for
+    this key. Never calls Claude and never returns an unvalidated draft."""
     hit = cached(session, s, writer_model)
-    if hit is None:
-        return ReportOut(status="none", validated=False, facts_hash=s.facts_hash)
-    return ready(hit, cached=True)
+    if hit is not None:
+        return ready(hit, cached=True)
+    last = latest_attempt(session, s, writer_model)
+    common = {"validated": False, "facts_hash": s.facts_hash}
+    stored = (
+        {"attempt_number": last.attempt_number, "attempted_at": last.created_at} if last else {}
+    )
+    since = running_since(session, lock_key(s, writer_model))
+    if since is not None:
+        retrying = (  # this run's first attempt failed; the second is being written
+            last is not None
+            and last.created_at >= since
+            and last.attempt_number == 1
+            and last.validation_status in RETRYABLE
+        )
+        return ReportOut(status="retrying" if retrying else "generating", **common, **stored)
+    if last is None:
+        return ReportOut(status="none", **common)
+    # No passed report, so the last generation ended without one ("passed" here
+    # would mean its report row is missing: still nothing to show).
+    reason = {"api_error": "busy", "passed": "missing"}.get(
+        last.validation_status, last.validation_status
+    )
+    return ReportOut(status="unavailable", reason=reason, **common, **stored)

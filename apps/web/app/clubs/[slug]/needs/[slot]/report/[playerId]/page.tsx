@@ -80,7 +80,7 @@ async function ReportContent({ params }: Pick<Props, "params">) {
             </p>
           </header>
 
-          {report.status === "ready" && report.report && report.facts ? (
+          {report.status === "ready" && report.validated && report.report && report.facts ? (
             <>
               <div className="flex flex-col gap-2">
                 <p className="cluster text-xs text-fg-muted [--cluster-gap:0.5rem]">
@@ -105,21 +105,20 @@ async function ReportContent({ params }: Pick<Props, "params">) {
               <ScoutingReportView draft={report.report} facts={report.facts} />
             </>
           ) : (
-            <section className="panel" aria-labelledby="no-report">
-              <div className="flex flex-col gap-3 px-4 py-6">
-                <h2 id="no-report" className="font-semibold">
-                  No report yet for this player and need
-                </h2>
-                <p className="max-w-prose text-fg-muted">
-                  Claude can write a short report explaining why the ranking engine placed{" "}
-                  {name} where it did, using only this player&apos;s figures for the need. Every
-                  number is checked against those figures before anything is shown; if a draft
-                  fails twice, no report is shown. Reports are saved, and a new one is written only
-                  when the figures change.
-                </p>
-                <GenerateReport playerId={playerId} clubSlug={slug} slot={slot} />
-              </div>
-            </section>
+            // Every other state is the stored one; no draft is ever passed down.
+            <GenerateReport
+              key={`${report.status}-${report.attempted_at ?? ""}`}
+              playerId={playerId}
+              clubSlug={slug}
+              slot={slot}
+              name={name}
+              initial={{
+                status: report.status,
+                reason: report.reason,
+                attempt_number: report.attempt_number,
+                attempted_at: report.attempted_at,
+              }}
+            />
           )}
 
           <p className="text-sm">

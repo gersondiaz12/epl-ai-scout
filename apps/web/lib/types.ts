@@ -417,10 +417,15 @@ export type ReportFacts = {
 };
 
 /** POST /reports and GET /reports/lookup. Only "ready" carries a report, and only a validated one. */
+export type ReportStatus = "ready" | "generating" | "retrying" | "unavailable" | "none";
+
 export type ScoutingReport = {
-  status: "ready" | "unavailable" | "none";
+  /** generating/retrying/unavailable/none come from the stored attempts; never with a report. */
+  status: ReportStatus;
   validated: boolean;
   reason: string | null;
+  attempt_number: number | null;
+  attempted_at: string | null;
   cached: boolean;
   report: ReportDraft | null;
   facts: ReportFacts | null;

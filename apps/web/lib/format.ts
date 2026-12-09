@@ -82,6 +82,22 @@ export function formatDate(iso: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? MISSING : dayMonthYear.format(date);
 }
 
+const dayMonthYearTime = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "Europe/London",
+});
+
+/** ISO timestamp to a UK date and time: "2026-12-08T14:05:00Z" -> "8 Dec 2026, 14:05". */
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return MISSING;
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? MISSING : dayMonthYearTime.format(date);
+}
+
 /** Market value in EUR, Transfermarkt style: 18_500_000 -> "€18.5m", 800_000 -> "€800k". */
 export function formatMarketValue(eur: number | null | undefined): string {
   if (isMissing(eur)) return MISSING;

@@ -13,6 +13,7 @@ from app.config import settings
 from app.ingest.fpl import load
 from app.main import app
 from app.models import (
+    Club,
     Player,
     PlayerPosition,
     ReportAttempt,
@@ -20,8 +21,8 @@ from app.models import (
     ScoutingReport,
     SourceSnapshot,
 )
-from app.reports.claude import WriterResult, get_report_writer
-from app.reports.schemas import ReportDraft
+from app.reports.claude import PROMPT_VERSION, WriterResult, get_report_writer
+from app.reports.schemas import SCHEMA_VERSION, ReportDraft
 from tests import fpl_payload as fpl
 from tests.test_auth import api, bearer, token  # noqa: F401 (api is a fixture)
 
@@ -402,10 +403,125 @@ def test_two_rejected_drafts_mean_unavailable_and_nothing_is_shown(
     assert out["report"] is None
     assert [a.validation_status for a in attempts(session_factory)] == ["rejected", "rejected"]
     assert reports_count(session_factory) == 0
-    # Nothing cached: the lookup still finds no report.
-    look = api.get(
-        "/reports/lookup",
-        headers=bearer(token()),
-        params={"player_id": league["Forward"], "club_slug": "arsenal", "slot": "ST"},
+    # Nothing cached: the lookup reports the stored outcome, with no draft.
+    look = lookup(api, league["Forward"]).json()
+    assert (look["status"], look["reason"], look["attempt_number"]) == (
+        "unavailable",
+        "rejected",
+        2,
     )
-    assert look.json()["status"] == "none"
+    assert look["report"] is None and look["facts"] is None and look["validated"] is False
+
+
+# ---------- Stored state for the lookup: generating, retrying, unavailable ----------
+
+
+def lookup(api, player_id, user="user-a"):  # noqa: F811
+    return api.get(
+        "/reports/lookup",
+        headers=bearer(token(sub=user)),
+        params={"player_id": player_id, "club_slug": "arsenal", "slot": "ST"},
+    )
+
+
+def run_blocked(api, player_id, entered):  # noqa: F811
+    """POST in a thread; `entered` is set when the blocking write starts."""
+    import threading
+
+    out = {}
+    t = threading.Thread(target=lambda: out.update(r=ask(api, player_id).json()))
+    t.start()
+    assert entered.wait(10), "the writer was never called"
+    return t, out
+
+
+def test_the_lookup_shows_generating_then_retrying_while_a_report_is_written(
+    api,  # noqa: F811
+    league,
+    use_writer,
+):
+    import threading
+
+    entered = [threading.Event(), threading.Event()]
+    release = [threading.Event(), threading.Event()]
+
+    class Blocking(FakeWriter):
+        def write(self, facts, previous_failure=None):
+            n = len(self.calls)
+            entered[n].set()
+            assert release[n].wait(10)
+            return super().write(facts, previous_failure)
+
+    use_writer(Blocking(invented, grounded))
+    t, out = run_blocked(api, league["Forward"], entered[0])
+    look = lookup(api, league["Forward"], user="user-b").json()  # another scout looks
+    assert (look["status"], look["report"], look["attempt_number"]) == ("generating", None, None)
+
+    release[0].set()  # attempt 1 is rejected and stored; the retry starts
+    assert entered[1].wait(10)
+    look = lookup(api, league["Forward"]).json()
+    assert (look["status"], look["attempt_number"], look["report"]) == ("retrying", 1, None)
+
+    release[1].set()
+    t.join(10)
+    assert out["r"]["status"] == "ready"
+    look = lookup(api, league["Forward"]).json()
+    assert (look["status"], look["validated"]) == ("ready", True)
+
+
+def test_an_older_failed_attempt_doesnt_read_as_retrying(
+    api,  # noqa: F811
+    league,
+    use_writer,
+):
+    import threading
+
+    use_writer(FakeWriter(WriterResult("api_error", detail="HTTP 529")))
+    ask(api, league["Forward"])  # an earlier run that ended with attempt 1 stored
+    assert lookup(api, league["Forward"]).json()["reason"] == "busy"
+
+    entered, release = threading.Event(), threading.Event()
+
+    class Blocking(FakeWriter):
+        def write(self, facts, previous_failure=None):
+            entered.set()
+            assert release.wait(10)
+            return super().write(facts, previous_failure)
+
+    use_writer(Blocking(grounded))
+    t, _ = run_blocked(api, league["Forward"], entered)
+    assert lookup(api, league["Forward"]).json()["status"] == "generating"
+    release.set()
+    t.join(10)
+
+
+def test_an_unvalidated_draft_is_never_served(api, league, session_factory):  # noqa: F811
+    """A draft stored before the validator existed is reported as unavailable,
+    and its prose never leaves the API."""
+    look = lookup(api, league["Forward"]).json()
+    assert look["status"] == "none"
+    with session_factory() as s, s.begin():
+        s.add(
+            ReportAttempt(
+                generation_id="00000000-0000-0000-0000-000000000001",
+                attempt_number=1,
+                user_sub="user-a",
+                user_role="scout",
+                player_id=league["Forward"],
+                club_id=s.scalar(select(Club.id).where(Club.slug == "arsenal")),
+                slot="ST",
+                facts_hash=look["facts_hash"],
+                config_version="abcdef123456",
+                as_of=datetime(2026, 12, 1).date(),
+                prompt_version=PROMPT_VERSION,
+                schema_version=SCHEMA_VERSION,
+                model_requested=settings.report_model,
+                model_served=settings.report_model,
+                validation_status="unvalidated",
+                draft=invented({}).draft.model_dump(),
+            )
+        )
+    r = lookup(api, league["Forward"])
+    out = r.json()
+    assert (out["status"], out["reason"], out["report"]) == ("unavailable", "unvalidated", None)
+    assert "12 goals" not in r.text

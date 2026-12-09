@@ -160,6 +160,10 @@ Plan: `~/.claude/plans/typed-exploring-quail.md`. **No number from Claude reache
   2. Return the cached `scouting_reports` row for the key if there is one. The key is player, club, slot, `facts_hash`, model, prompt version and schema version.
   3. Otherwise take a per-user and a per-key advisory lock on a separate connection, re-check the cache, and check the rate limits.
   4. Call Claude, validate, and store the attempt (with `report_rejected_claims` and a warning log line per failure). Retry once with the failures named, except after an `api_error` (the SDK has already retried).
+- **Lookup states** (`GET /reports/lookup`, never calls Claude): `ready` only from `scouting_reports`. Otherwise the stored state of the latest attempt for the key:
+  - `generating`/`retrying`: the key's advisory lock is held (read from `pg_locks`). It's `retrying` when this run's attempt 1, stored after the lock's `state_change`, failed with a retryable status. `generate()` commits after taking the lock so its rows' `now()` comes later.
+  - `unavailable`: `reason` is the stored `validation_status` (`api_error` → `busy`; `unvalidated` is never served).
+  - No draft is returned in any of them. apps/web polls it through `/api/reports/status`.
 - **Limits:** counted from `report_attempts` by distinct `generation_id`: `REPORT_LIMIT_PER_HOUR` (10) and `REPORT_LIMIT_PER_DAY` (30) per user, and `REPORT_LIMIT_GLOBAL_PER_DAY` (300) in total. Over a limit → 429 with `Retry-After`. Cache hits are free.
 - **Key:**
   - `ANTHROPIC_API_KEY` is a `SecretStr` in `apps/api/.env`, which the user edits.

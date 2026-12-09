@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import type { ActionState } from "@/lib/action-state";
 import { createReport } from "@/lib/api-auth";
+import { unavailableReason } from "@/lib/report-status";
 import { requireUser } from "@/lib/session";
 import { SLOTS } from "@/lib/types";
 
@@ -11,17 +12,12 @@ import { SLOTS } from "@/lib/types";
  * to a server action, so it checks the session itself. Only ids go to the API,
  * which builds the input from its own ranking, calls Claude and checks every
  * number before it returns a report.
+ *
+ * Whatever the outcome of a generation (a checked report, or two failed
+ * drafts), it's stored, so the page is refreshed and shows the stored state.
+ * Only answers with nothing stored (no key, the limit, a lost session) come
+ * back as a message.
  */
-
-const UNAVAILABLE: Record<string, string> = {
-  not_configured: "Reports aren't switched on yet: the API has no Claude key.",
-  rejected:
-    "Two drafts failed the number check, so nothing is shown. Try again later.",
-  refused: "Claude declined to write this report. Try again later.",
-  truncated: "The draft was cut short. Try again later.",
-  unparseable: "The draft came back in the wrong format. Try again later.",
-  busy: "The writing service is busy. Try again in a few minutes.",
-};
 
 export async function generateReportAction(_prev: ActionState, form: FormData): Promise<ActionState> {
   const playerId = Number(form.get("playerId"));
@@ -57,12 +53,9 @@ export async function generateReportAction(_prev: ActionState, form: FormData): 
     }
     return { status: "error", message: "The report service didn't answer. Try again later." };
   }
-  if (result.report.status === "ready") {
-    refresh();
-    return { status: "ok", message: "Report ready." };
+  if (result.report.reason === "not_configured") {
+    return { status: "error", message: unavailableReason("not_configured") };
   }
-  return {
-    status: "error",
-    message: UNAVAILABLE[result.report.reason ?? ""] ?? "No report is available right now.",
-  };
+  refresh();
+  return { status: "ok", message: result.report.status === "ready" ? "Report ready." : "" };
 }

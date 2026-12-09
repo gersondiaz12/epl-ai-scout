@@ -49,11 +49,20 @@ class ReportRequest(BaseModel):
 
 class ReportOut(BaseModel):
     """A report answer. Only "ready" carries a report, and only a report whose
-    every number passed the grounding validator (app.reports.validate)."""
+    every number passed the grounding validator (app.reports.validate).
 
-    status: Literal["ready", "unavailable", "none"]
+    Without one, the lookup reports the stored state of the latest generation
+    for this key: "generating" (a call is running), "retrying" (the first
+    draft failed and the second is being written), "unavailable" (the last
+    generation ended without a passed draft; `reason` is its stored
+    validation status) or "none". No draft is ever returned in those states.
+    """
+
+    status: Literal["ready", "generating", "retrying", "unavailable", "none"]
     validated: bool
     reason: str | None = None  # why it's unavailable
+    attempt_number: int | None = None  # the latest stored attempt (1 or 2), when not ready
+    attempted_at: datetime | None = None  # when that attempt was stored
     cached: bool = False
     report: ReportDraft | None = None
     facts: dict | None = None  # exactly what Claude saw
