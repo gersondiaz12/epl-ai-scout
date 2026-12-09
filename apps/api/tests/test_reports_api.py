@@ -576,3 +576,21 @@ def test_a_stored_report_opens_only_for_its_author(api, league, use_writer):  # 
     assert other.json() == missing.json()
     assert api.get(f"/reports/{rid}").status_code == 401
     assert api.get("/reports/mine").status_code == 401
+
+
+def test_saved_reports_are_the_scouts_own_newest_checked_reports(api, league, use_writer):  # noqa: F811
+    use_writer(FakeWriter(invented, invented, grounded))
+    assert ask(api, league["Forward"], user="user-b").json()["status"] == "unavailable"
+    assert ask(api, league["Forward"], user="user-a").json()["status"] == "ready"
+
+    def saved(user):
+        return api.get("/reports/mine/saved", headers=bearer(token(sub=user)))
+
+    [item] = saved("user-a").json()["items"]
+    assert item["subject"]["player_id"] == league["Forward"]
+    assert (item["subject"]["club_slug"], item["subject"]["slot"]) == ("arsenal", "ST")
+    [hist] = [i for i in mine(api).json()["items"] if i["validation_status"] == "passed"]
+    assert item["report_id"] == hist["report_id"]
+    # user-b's generation failed, and user-a's report isn't theirs.
+    assert saved("user-b").json() == {"items": []}
+    assert api.get("/reports/mine/saved").status_code == 401

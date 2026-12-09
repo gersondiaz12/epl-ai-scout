@@ -11,14 +11,21 @@ import {
   RenameShortlistForm,
 } from "@/components/shortlist-forms";
 import { SiteHeader } from "@/components/site-header";
-import { TargetComponents } from "@/components/target-components";
+import { ComponentComparison, TargetComponents } from "@/components/target-components";
 import { db } from "@/db";
 import { getClubTargets, getPlayer } from "@/lib/api";
+import { getMySavedReports } from "@/lib/api-auth";
 import { formatDate, formatNumber } from "@/lib/format";
 import { requireUser } from "@/lib/session";
 import { CURRENT_RANK_LIMIT, rankNow, type RankNow } from "@/lib/shortlist-snapshot";
 import { getShortlist, type ShortlistEntry } from "@/lib/shortlists";
-import { POSITION_NAMES, type ClubTargets, type PlayerProfile, type ShortlistSnapshot } from "@/lib/types";
+import {
+  POSITION_NAMES,
+  type ClubTargets,
+  type PlayerProfile,
+  type SavedReport,
+  type ShortlistSnapshot,
+} from "@/lib/types";
 
 // Generic on purpose: the list's name is only shown once ownership is checked.
 export const metadata: Metadata = { title: "Shortlist · EPL AI Scout" };
@@ -106,8 +113,61 @@ function RankComparison({ snapshot: s, now }: { snapshot: ShortlistSnapshot; now
             weights or inputs may differ
           </>
         ) : null}
-        . The component scores below are as saved.
+        .
       </p>
+    </div>
+  );
+}
+
+const TODAY_MISSING: Partial<Record<RankNow["status"], string>> = {
+  outside: `Outside the top ${CURRENT_RANK_LIMIT}`,
+  unranked: "Not ranked",
+  unavailable: "Not available",
+};
+
+/**
+ * Links to the scout's own checked reports on this player: the one for the
+ * need they were added from first, then any other need. Null when the report
+ * service couldn't be read.
+ */
+function SavedReports({ entry, reports }: { entry: ShortlistEntry; reports: SavedReport[] | null }) {
+  const needHref =
+    entry.clubSlug && entry.slot
+      ? `/clubs/${entry.clubSlug}/needs/${entry.slot}/report/${entry.playerId}`
+      : null;
+  const fromNeed = (r: SavedReport) => r.subject.club_slug === entry.clubSlug && r.subject.slot === entry.slot;
+  const sorted = reports ? [...reports.filter(fromNeed), ...reports.filter((r) => !fromNeed(r))] : null;
+  return (
+    <div className="flex flex-col gap-1 border-t border-border px-4 py-3 text-sm">
+      <h4 className="eyebrow">Scouting report</h4>
+      {sorted === null ? (
+        <p className="text-xs text-fg-muted">Saved reports aren&apos;t available right now.</p>
+      ) : sorted.length ? (
+        <ul className="flex flex-col gap-1">
+          {sorted.map((r) => (
+            <li key={r.report_id} className="flex flex-wrap items-baseline gap-x-2">
+              <Link href={`/reports/${r.report_id}`} className="link">
+                {r.subject.club_name} {r.subject.need_label.toLowerCase()} report
+              </Link>
+              <span className="text-xs text-fg-muted">
+                written {formatDate(r.generated_at)} · ranking of {formatDate(r.as_of)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-xs text-fg-muted">
+          You haven&apos;t saved a report on this player.
+          {needHref ? (
+            <>
+              {" "}
+              <Link href={needHref} className="link">
+                Write one for this need
+              </Link>
+            </>
+          ) : null}
+        </p>
+      )}
     </div>
   );
 }
@@ -116,10 +176,12 @@ function EntryCard({
   entry,
   player,
   now,
+  reports,
 }: {
   entry: ShortlistEntry;
   player: PlayerProfile | null;
   now: RankNow | null;
+  reports: SavedReport[] | null;
 }) {
   const s = entry.snapshot;
   // The live API name first; if the API no longer has the player, the name the ranking listed.
@@ -161,13 +223,25 @@ function EntryCard({
         {s && now ? (
           <>
             <RankComparison snapshot={s} now={now} />
-            <TargetComponents components={s.components} weights={s.weights} />
+            <ComponentComparison
+              added={s}
+              today={now.status === "same" || now.status === "changed" ? now : null}
+              todayMissing={TODAY_MISSING[now.status] ?? ""}
+            />
+            <details className="border-t border-border">
+              <summary className="cursor-pointer px-4 py-2 text-xs text-fg-muted hover:text-fg">
+                Why: each measure&apos;s reason, as saved
+              </summary>
+              <TargetComponents components={s.components} weights={s.weights} />
+            </details>
           </>
         ) : (
           <p className="px-4 py-3 text-xs text-fg-muted">
             Added from the player&apos;s page, so no ranking was saved.
           </p>
         )}
+
+        <SavedReports entry={entry} reports={reports} />
 
         <div className="border-t border-border p-4">
           <NoteEditor entryId={entry.id} note={entry.note} />
@@ -185,7 +259,7 @@ async function ShortlistContent({ params }: Pick<PageProps<"/shortlists/[id]">, 
   if (!list) notFound();
   // Today's ranking for each need the entries came from, read once per need.
   const needs = [...new Set(list.entries.flatMap((e) => (e.snapshot ? [`${e.clubSlug}/${e.slot}`] : [])))];
-  const [players, rankings] = await Promise.all([
+  const [players, rankings, saved] = await Promise.all([
     Promise.all(list.entries.map((e) => getPlayer(String(e.playerId)))),
     Promise.all(
       needs.map(async (key) => {
@@ -193,7 +267,11 @@ async function ShortlistContent({ params }: Pick<PageProps<"/shortlists/[id]">, 
         return [key, await getClubTargets(club, slot, CURRENT_RANK_LIMIT)] as const;
       }),
     ).then((pairs) => new Map<string, ClubTargets | null>(pairs)),
+    // Only this scout's own checked reports (FastAPI scopes them to the JWT's sub).
+    list.entries.length ? getMySavedReports().catch(() => null) : Promise.resolve([]),
   ]);
+  const reportsFor = (e: ShortlistEntry) =>
+    saved ? saved.filter((r) => r.subject.player_id === e.playerId) : null;
   const nowFor = (e: ShortlistEntry) =>
     e.snapshot ? rankNow(e.snapshot, rankings.get(`${e.clubSlug}/${e.slot}`) ?? null) : null;
 
@@ -230,7 +308,13 @@ async function ShortlistContent({ params }: Pick<PageProps<"/shortlists/[id]">, 
             {list.entries.length ? (
               <ol className="flex flex-col gap-3">
                 {list.entries.map((entry, i) => (
-                  <EntryCard key={entry.id} entry={entry} player={players[i]} now={nowFor(entry)} />
+                  <EntryCard
+                    key={entry.id}
+                    entry={entry}
+                    player={players[i]}
+                    now={nowFor(entry)}
+                    reports={reportsFor(entry)}
+                  />
                 ))}
               </ol>
             ) : (

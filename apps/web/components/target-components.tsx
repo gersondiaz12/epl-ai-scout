@@ -59,3 +59,76 @@ export function TargetComponents({
     </dl>
   );
 }
+
+type Scores = { components: Target["components"]; weights: Record<string, number> };
+
+/**
+ * The five component scores when a player was shortlisted beside today's,
+ * one row per measure. Both sides are API values (the stored snapshot and
+ * today's ranking response), formatted only; nothing is subtracted or derived.
+ * `today` is null when today's ranking has no row for the player.
+ */
+export function ComponentComparison({
+  added,
+  today,
+  todayMissing,
+}: {
+  added: Scores;
+  today: Scores | null;
+  todayMissing: string;
+}) {
+  return (
+    <div className="table-scroll">
+      <table className="data-table">
+        <caption className="sr-only">
+          Component scores when added and today, with each measure&apos;s weight
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Measure</th>
+            <th scope="col" className="num">
+              When added
+            </th>
+            <th scope="col" className="num">
+              Today
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {COMPONENT_COLUMNS.map((col) => (
+            <tr key={col.key}>
+              <th scope="row" className="font-normal">
+                {col.title}
+              </th>
+              <td className="num">
+                <ScoreCell scores={added} k={col.key} />
+              </td>
+              <td className="num">
+                {today ? (
+                  <ScoreCell scores={today} k={col.key} />
+                ) : (
+                  <span className="text-xs text-fg-muted">{todayMissing}</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ScoreCell({ scores, k }: { scores: Scores; k: ComponentKey }) {
+  const c = scores.components[k];
+  return (
+    <span className="inline-flex flex-wrap items-baseline justify-end gap-x-2">
+      {c.missing ? (
+        <span className="tag font-normal" title={c.missing}>
+          No data
+        </span>
+      ) : null}
+      <span className="font-semibold">{formatNumber(c.score, 2)}</span>
+      <span className="text-2xs text-fg-subtle">weight {formatPercent(scores.weights[k], 0)}</span>
+    </span>
+  );
+}

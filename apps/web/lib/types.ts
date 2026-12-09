@@ -466,3 +466,11 @@ export type ReportHistoryItem = {
 };
 
 export type ReportHistory = { items: ReportHistoryItem[]; total: number; limit: number };
+
+/** The newest checked report the signed-in scout generated for one player and need. */
+export type SavedReport = {
+  report_id: number;
+  subject: ReportSubjectInfo;
+  as_of: string;
+  generated_at: string;
+};

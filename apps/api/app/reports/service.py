@@ -26,6 +26,7 @@ from datetime import date, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import func, select, text
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from app.auth import Principal
@@ -42,6 +43,8 @@ from app.reports.schemas import (
     ReportHistory,
     ReportHistoryItem,
     ReportOut,
+    SavedReport,
+    SavedReports,
     StoredReportOut,
 )
 from app.reports.schemas import Subject as SubjectOut
@@ -486,4 +489,34 @@ def own_report(session: Session, user_sub: str, report_id: int) -> StoredReportO
         **ready(r, cached=True).model_dump(),
         report_id=r.id,
         subject=_subject_out(player, club, r.slot),
+    )
+
+
+def saved(session: Session, user_sub: str) -> SavedReports:
+    """The newest validated report per (player, club, slot) among the reports
+    this user generated. Only their own passed attempts are read."""
+    rows = session.execute(
+        select(ScoutingReport, Player, Club)
+        .join(ReportAttempt, ReportAttempt.id == ScoutingReport.attempt_id)
+        .join(Player, Player.id == ScoutingReport.player_id)
+        .join(Club, Club.id == ScoutingReport.club_id)
+        .where(ReportAttempt.user_sub == user_sub)
+        .ext(distinct_on(ScoutingReport.player_id, ScoutingReport.club_id, ScoutingReport.slot))
+        .order_by(
+            ScoutingReport.player_id,
+            ScoutingReport.club_id,
+            ScoutingReport.slot,
+            ScoutingReport.id.desc(),
+        )
+    ).all()
+    return SavedReports(
+        items=[
+            SavedReport(
+                report_id=r.id,
+                subject=_subject_out(player, club, r.slot),
+                as_of=r.as_of,
+                generated_at=r.created_at,
+            )
+            for r, player, club in rows
+        ]
     )

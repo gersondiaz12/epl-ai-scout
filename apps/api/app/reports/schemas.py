@@ -114,3 +114,16 @@ class ReportHistory(BaseModel):
     items: list[ReportHistoryItem]
     total: int  # generations by this scout; items holds the newest `limit`
     limit: int
+
+
+class SavedReport(BaseModel):
+    """The newest validated report this scout generated for one player and need."""
+
+    report_id: int
+    subject: Subject
+    as_of: date
+    generated_at: datetime
+
+
+class SavedReports(BaseModel):
+    items: list[SavedReport]

@@ -37,10 +37,14 @@ describe("rankNow", () => {
   const snap = () => snapshotFromTargets(targets(), 103)!; // saved at #3
 
   it("is 'same' when the player keeps their rank, with today's numbers", () => {
-    expect(rankNow(snap(), targets())).toEqual({
+    const today = targets();
+    expect(rankNow(snap(), today)).toEqual({
       status: "same",
       rank: 3,
       score: 0.8,
+      // Today's component scores and weights, copied from the response unchanged.
+      components: today.candidates[2].components,
+      weights: today.weights,
       candidates_total: 41,
       as_of: "2026-12-04",
       config_version: "abc123def456",

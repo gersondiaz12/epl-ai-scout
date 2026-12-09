@@ -2,7 +2,7 @@
 
 POST /reports returns the validated report for this player, need and data
 version, or generates one; GET /reports/lookup only reads, never calls Claude.
-GET /reports/mine and GET /reports/{id} read only the caller's own
+GET /reports/mine, /reports/mine/saved and /reports/{id} read only the caller's own
 generations and reports. A report is returned only after every number in it passed the grounding
 validator (app.reports.validate); otherwise the answer is "unavailable".
 """
@@ -17,7 +17,13 @@ from app.config import settings
 from app.db import get_session
 from app.reports import service
 from app.reports.claude import ReportWriter, get_report_writer
-from app.reports.schemas import ReportHistory, ReportOut, ReportRequest, StoredReportOut
+from app.reports.schemas import (
+    ReportHistory,
+    ReportOut,
+    ReportRequest,
+    SavedReports,
+    StoredReportOut,
+)
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -49,6 +55,12 @@ def lookup_report(
 @router.get("/mine")
 def my_reports(user: CurrentUser, session: SessionDep) -> ReportHistory:
     return service.history(session, user.sub)
+
+
+@router.get("/mine/saved")
+def my_saved_reports(user: CurrentUser, session: SessionDep) -> SavedReports:
+    """The newest checked report per player and need among the caller's own."""
+    return service.saved(session, user.sub)
 
 
 @router.get("/{report_id}")

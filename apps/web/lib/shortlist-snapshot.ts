@@ -1,4 +1,4 @@
-import type { ClubTargets, ShortlistSnapshot } from "./types";
+import type { ClubTargets, ShortlistSnapshot, Target } from "./types";
 
 /**
  * The snapshot stored when a player is added to a shortlist from a squad
@@ -37,11 +37,13 @@ export const CURRENT_RANK_LIMIT = 100;
 export type RankNow =
   /** The ranking couldn't be read (API down, club or need gone). */
   | { status: "unavailable" }
-  /** Ranked today: rank and score as the API returns them. */
+  /** Ranked today: rank, score and component scores as the API returns them. */
   | {
       status: "same" | "changed";
       rank: number;
       score: number;
+      components: Target["components"];
+      weights: Record<string, number>;
       candidates_total: number;
       as_of: string;
       config_version: string;
@@ -65,7 +67,14 @@ export function rankNow(snapshot: ShortlistSnapshot, current: ClubTargets | null
   };
   const c = current.candidates.find((candidate) => candidate.player_id === snapshot.player.player_id);
   if (c) {
-    return { status: c.rank === snapshot.rank ? "same" : "changed", rank: c.rank, score: c.score, ...run };
+    return {
+      status: c.rank === snapshot.rank ? "same" : "changed",
+      rank: c.rank,
+      score: c.score,
+      components: c.components,
+      weights: current.weights,
+      ...run,
+    };
   }
   // Absent: either the response was cut off before them, or they aren't ranked.
   return { status: current.candidates.length < current.candidates_total ? "outside" : "unranked", ...run };
