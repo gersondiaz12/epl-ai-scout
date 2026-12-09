@@ -50,5 +50,6 @@ export function targets(candidates: Target[] = [
     excluded: {},
     candidates_total: 41,
     candidates,
+    archetypes: { fit_id: null, players: {}, missing: {} },
   };
 }

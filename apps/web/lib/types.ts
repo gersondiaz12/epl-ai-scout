@@ -267,7 +267,21 @@ export type SimilarPlayers = {
   pool_size: number;
   unknown_age_excluded: number;
   unavailable_reason: "no_build" | "goalkeeper" | "under_min_minutes" | null;
+  archetype: PlayerArchetype | null; // display only; never part of similarity
+  archetype_missing: ArchetypeMissing | null;
 };
+
+/** A player's playstyle archetype in the active fit (app/schemas.py PlayerArchetypeOut). */
+export type PlayerArchetype = {
+  fit_id: number;
+  lineage_id: number;
+  name: string;
+  group: string;
+  distance: number;
+  of: number; // archetypes in use in the group
+};
+
+export type ArchetypeMissing = "no_active_fit" | "no_style_vector" | "no_archetypes";
 
 /** One component of a squad need. Mirrors NeedComponentOut in app/schemas.py. */
 export type NeedComponent = {
@@ -356,6 +370,13 @@ export type ClubTargets = {
   candidates_total: number;
   /** Best first. */
   candidates: Target[];
+  // Display only: archetypes score only through tactical_fit, when the API's flag is on.
+  // Absent from responses cached before the API added it; read as "no active fit".
+  archetypes?: {
+    fit_id: number | null; // null: no active fit
+    players: Record<string, PlayerArchetype>; // player id -> archetype
+    missing: Record<string, ArchetypeMissing>; // candidates without one, and why
+  };
 };
 
 /** GET /operator/status (operators only): how current the stored data is. */

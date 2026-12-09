@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ArchetypeLine } from "@/components/player-archetype";
 import { NotAvailable } from "@/components/ui/not-available";
 import { formatMinutes, formatNumber } from "@/lib/format";
 import { formatSeason } from "@/lib/season";
@@ -50,6 +51,13 @@ export function SimilarPlayers({
         <p className="max-w-2xl p-4 text-fg-muted">{empty}</p>
       ) : (
         <>
+          <div className="border-b border-border px-4 py-3">
+            <ArchetypeLine
+              archetype={data.archetype}
+              missing={data.archetype_missing}
+              poolName={poolName.replace(/s$/, "")}
+            />
+          </div>
           <div className="table-scroll rounded-t-none border-0 border-b border-border">
             <table className="data-table">
               <caption className="sr-only">
@@ -114,6 +122,11 @@ export function SimilarPlayers({
               style is further from {name}&apos;s: 100 means no one is closer. It describes
               how they play, not how good they are. Minutes cover both seasons; players need at
               least {formatMinutes(data.min_minutes)} to be compared.
+            </p>
+            <p>
+              The archetype is the group of league {poolName} whose style is closest to{" "}
+              {name}&apos;s, named after what that group does most or least. It describes a playing
+              style, not quality.
             </p>
           </div>
         </>

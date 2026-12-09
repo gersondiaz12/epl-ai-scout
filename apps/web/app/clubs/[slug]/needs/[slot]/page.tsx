@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { AddToShortlist } from "@/components/add-to-shortlist";
 import { ClubSwitcher } from "@/components/club-switcher";
 import { DataSourceNote } from "@/components/data-source-note";
+import { ArchetypeValue } from "@/components/player-archetype";
 import { PageLoading } from "@/components/page-loading";
 import { SiteHeader } from "@/components/site-header";
 import { NotAvailable } from "@/components/ui/not-available";
@@ -16,7 +17,7 @@ import { formatDate, formatMinutes, formatNumber, formatPercent } from "@/lib/fo
 import { getCurrentUser } from "@/lib/session";
 import { listShortlists, memberships } from "@/lib/shortlists";
 import { getClubs, getClubTargets } from "@/lib/api";
-import type { Target } from "@/lib/types";
+import type { ArchetypeMissing, PlayerArchetype, Target } from "@/lib/types";
 
 const EXCLUDED_LABELS: Record<string, string> = {
   own_club: "already at the club",
@@ -56,10 +57,14 @@ function CandidateCard({
   target: r,
   weights,
   shortlisting,
+  archetype,
+  archetypeMissing,
 }: {
   target: Target;
   weights: Record<string, number>;
   shortlisting: Shortlisting;
+  archetype: PlayerArchetype | undefined;
+  archetypeMissing: ArchetypeMissing | undefined;
 }) {
   const headingId = `candidate-${r.player_id}`;
   return (
@@ -83,6 +88,10 @@ function CandidateCard({
                 <span aria-hidden="true">·</span>
                 <span>
                   <span className="num">{formatMinutes(r.minutes)}</span> league mins this season
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Archetype: <ArchetypeValue archetype={archetype} missing={archetypeMissing} />
                 </span>
               </p>
             </div>
@@ -150,6 +159,7 @@ async function TargetsContent({ params }: Pick<PageProps<"/clubs/[slug]/needs/[s
     performance: number;
   }[];
   const excluded = Object.entries(t.excluded);
+  const archetypes = t.archetypes ?? { fit_id: null, players: {}, missing: {} };
 
   return (
     <>
@@ -204,6 +214,8 @@ async function TargetsContent({ params }: Pick<PageProps<"/clubs/[slug]/needs/[s
                     target={r}
                     weights={t.weights}
                     shortlisting={shortlisting}
+                    archetype={archetypes.players[r.player_id]}
+                    archetypeMissing={archetypes.missing[r.player_id]}
                   />
                 ))}
               </ol>
@@ -253,6 +265,19 @@ async function TargetsContent({ params }: Pick<PageProps<"/clubs/[slug]/needs/[s
                     {club.name} has no player who meets the bar for style comparison (60th
                     percentile in their own position with half the club&apos;s minutes), so style
                     is neutral for everyone.
+                  </>
+                )}
+              </p>
+              <p>
+                {archetypes.fit_id === null ? (
+                  <>Playstyle archetypes aren&apos;t available yet.</>
+                ) : (
+                  <>
+                    The archetype is the group of league players with the closest playing style
+                    in the same position group.{" "}
+                    {"tactical_fit" in t.weights
+                      ? "Tactical fit scores how much of the club's minutes from players it does well with come from the candidate's archetype."
+                      : "It's shown for reference and doesn't change the score."}
                   </>
                 )}
               </p>

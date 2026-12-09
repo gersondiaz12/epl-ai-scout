@@ -1,4 +1,5 @@
 from collections import defaultdict
+from dataclasses import asdict
 from datetime import date
 from typing import Annotated
 
@@ -36,6 +37,7 @@ from app.schemas import (
     Per90,
     PercentileRow,
     Percentiles,
+    PlayerArchetypeOut,
     PlayerOut,
     SeasonTotals,
     SimilarPlayerOut,
@@ -43,6 +45,7 @@ from app.schemas import (
     StyleProfile,
     ValuationOut,
 )
+from app.similarity.archetype_store import assign
 from app.similarity.vectors import METRICS as STYLE_METRICS
 from app.similarity.vectors import MIN_MINUTES
 from app.similarity.vectors import similarity as style_similarity
@@ -246,6 +249,8 @@ def similar_players(
         "pool_size": 0,
         "unknown_age_excluded": 0,
         "style": None,
+        "archetype": None,
+        "archetype_missing": None,
     }
     if version is None:
         return SimilarPlayersOut(
@@ -266,7 +271,9 @@ def similar_players(
     )
     if target is None:
         reason = "goalkeeper" if position == Position.GK else "under_min_minutes"
-        return SimilarPlayersOut(**empty, **about, unavailable_reason=reason)
+        return SimilarPlayersOut(
+            **{**empty, "archetype_missing": "no_style_vector"}, **about, unavailable_reason=reason
+        )
 
     distance = PlayerStyleVector.embedding.l2_distance(target.embedding).label("distance")
     where = [
@@ -331,9 +338,25 @@ def similar_players(
         "players": players,
         "pool_size": len(pool),
         "unknown_age_excluded": unknown_age,
+        **player_archetype(session, player_id, target),
     }
     return SimilarPlayersOut(
         **{**empty, **found_out},
         **about,
         unavailable_reason=None,
     )
+
+
+def player_archetype(session: Session, player_id: int, v: PlayerStyleVector) -> dict:
+    """The player's archetype in the active fit, for display (never part of
+    similarity), from the same assignment the engine uses."""
+    found = assign(session, [(player_id, v.position.value, v.embedding)])
+    if found.fit_id is None:
+        return {"archetype": None, "archetype_missing": "no_active_fit"}
+    a = found.players.get(player_id)
+    if a is None:
+        return {"archetype": None, "archetype_missing": "no_archetypes"}
+    return {
+        "archetype": PlayerArchetypeOut(fit_id=found.fit_id, **asdict(a)),
+        "archetype_missing": None,
+    }

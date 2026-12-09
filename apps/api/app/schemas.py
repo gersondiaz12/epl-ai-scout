@@ -211,6 +211,23 @@ class PlayerSearchOut(BaseModel):
     players: list[PlayerSearchRow]  # best match first, then most minutes
 
 
+class PlayerArchetypeOut(BaseModel):
+    """A player's playstyle archetype in the active fit: the nearest in-use
+    centroid in their group to their current style vector."""
+
+    fit_id: int
+    lineage_id: int
+    name: str  # the newest operator name, else the deterministic default
+    group: str  # FPL group
+    distance: float  # from the player's vector to the centroid, z units
+    of: int  # archetypes in use in the group
+
+
+# no_active_fit: no fit is active; no_style_vector: no vector in the current
+# build (goalkeepers, under the minutes bar); no_archetypes: the group failed the fit.
+ArchetypeMissing = Literal["no_active_fit", "no_style_vector", "no_archetypes"]
+
+
 class StyleProfile(BaseModel):
     """A player's style vector inputs in one build."""
 
@@ -248,6 +265,8 @@ class SimilarPlayersOut(BaseModel):
     pool_size: int
     unknown_age_excluded: int  # left out because an age filter was set and the age is unknown
     unavailable_reason: Literal["no_build", "goalkeeper", "under_min_minutes"] | None
+    archetype: PlayerArchetypeOut | None  # display only; never part of similarity
+    archetype_missing: ArchetypeMissing | None  # why archetype is null
 
 
 class ClubRefShort(BaseModel):
@@ -311,6 +330,15 @@ class NeedSummaryOut(BaseModel):
     severity: Literal["high", "medium", "low", "none"]
 
 
+class TargetArchetypesOut(BaseModel):
+    """Candidates' archetypes, for display. Read beside the ranking, never
+    from it: they score only through tactical_fit, when its flag is on."""
+
+    fit_id: int | None  # None: no active fit (then players and missing are empty)
+    players: dict[int, PlayerArchetypeOut]  # player id -> archetype
+    missing: dict[int, ArchetypeMissing]  # candidates without one, and why
+
+
 class ClubTargetsOut(BaseModel):
     club: ClubRefShort
     slot: str
@@ -326,6 +354,7 @@ class ClubTargetsOut(BaseModel):
     excluded: dict[str, int]  # players at the slot not ranked, by reason
     candidates_total: int
     candidates: list[TargetOut]  # best first
+    archetypes: TargetArchetypesOut
 
 
 class MeOut(BaseModel):

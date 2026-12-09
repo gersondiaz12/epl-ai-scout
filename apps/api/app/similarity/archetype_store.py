@@ -2,6 +2,10 @@
 use, and each lineage's current name (the newest operator name, else the
 deterministic default)."""
 
+from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -43,3 +47,49 @@ def display_names(session: Session, rows: list[StyleArchetype]) -> dict[int, str
         a.lineage_id: named[a.lineage_id].name if a.lineage_id in named else a.default_name
         for a in rows
     }
+
+
+@dataclass(frozen=True)
+class Assigned:
+    """A player's archetype: the nearest in-use centroid in their group."""
+
+    lineage_id: int
+    name: str  # the newest operator name, else the deterministic default
+    group: str
+    distance: float  # from the player's vector to the centroid, z units, 4 places
+    of: int  # archetypes in use in the group
+
+
+@dataclass(frozen=True)
+class Assignments:
+    fit_id: int | None = None  # None: no active fit
+    groups: frozenset[str] = frozenset()  # groups whose fit passed
+    players: dict[int, Assigned] = field(default_factory=dict)
+
+
+def assign(session: Session, vectors: Iterable[tuple[int, str, Iterable[float]]]) -> Assignments:
+    """Assign (player id, group, embedding) vectors to the active fit's nearest
+    in-use archetype in their group; ties go to the lower ordinal. Players in a
+    group that failed the fit get none. The one assignment used everywhere:
+    the engine (app.engines.inputs.read_archetypes) and the API both call it."""
+    from app.similarity.archetypes import nearest
+    from app.similarity.vectors import METRICS
+
+    fit = active_fit(session)
+    if fit is None:
+        return Assignments()
+    rows = [x for x in archetypes(session, fit.id) if x.in_use]
+    names = display_names(session, rows)
+    by_group: dict[str, list[StyleArchetype]] = defaultdict(list)
+    for x in sorted(rows, key=lambda x: x.ordinal):
+        by_group[x.position.value].append(x)
+    players: dict[int, Assigned] = {}
+    for pid, group_key, embedding in sorted(vectors, key=lambda v: v[0]):
+        group = by_group.get(group_key)
+        if not group:
+            continue
+        i, d = nearest(list(embedding), [[x.centroid_z[m] for m in METRICS] for x in group])
+        players[pid] = Assigned(
+            group[i].lineage_id, names[group[i].lineage_id], group_key, round(d, 4), len(group)
+        )
+    return Assignments(fit.id, frozenset(by_group), players)

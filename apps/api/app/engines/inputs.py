@@ -204,25 +204,12 @@ def read_league(session: Session) -> League:
 def read_archetypes(session: Session, league: League) -> None:
     """Assign every player with a style vector to the active fit's nearest
     archetype in their group (groups that failed the fit get none)."""
-    from app.similarity.archetype_store import active_fit, archetypes, display_names
-    from app.similarity.archetypes import nearest
-    from app.similarity.vectors import METRICS
+    from app.similarity.archetype_store import assign
 
-    fit = active_fit(session)
-    if fit is None:
+    found = assign(session, ((pid, v.group, v.embedding) for pid, v in league.style.items()))
+    if found.fit_id is None:
         return
-    rows = [x for x in archetypes(session, fit.id) if x.in_use]
-    names = display_names(session, rows)
-    by_group: dict[str, list] = defaultdict(list)
-    for x in sorted(rows, key=lambda x: x.ordinal):
-        by_group[x.position.value].append(x)
-    league.archetype_fit_id = fit.id
-    league.archetype_groups = frozenset(by_group)
-    for pid, v in sorted(league.style.items()):
-        group = by_group.get(v.group)
-        if not group:
-            continue
-        i, d = nearest(list(v.embedding), [[x.centroid_z[m] for m in METRICS] for x in group])
-        league.archetypes[pid] = ArchetypeIn(
-            group[i].lineage_id, names[group[i].lineage_id], v.group, round(d, 4)
-        )
+    league.archetype_fit_id = found.fit_id
+    league.archetype_groups = found.groups
+    for pid, a in found.players.items():
+        league.archetypes[pid] = ArchetypeIn(a.lineage_id, a.name, a.group, a.distance)

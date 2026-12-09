@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from datetime import date
 from typing import Annotated
 
@@ -7,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.engines.config import SLOTS
-from app.engines.inputs import read_league
+from app.engines.inputs import League, read_league
 from app.engines.needs import club_needs
 from app.engines.targets import club_targets
 from app.metrics import PER90_MIN_MINUTES, per90_values
@@ -19,9 +20,12 @@ from app.schemas import (
     ClubSummaryOut,
     ClubTargetsOut,
     Per90,
+    PlayerArchetypeOut,
     SquadPlayerOut,
+    TargetArchetypesOut,
     TopScorer,
 )
+from app.similarity.archetype_store import assign
 
 router = APIRouter(prefix="/clubs", tags=["clubs"])
 AsOfQuery = Annotated[
@@ -139,9 +143,32 @@ def get_club_targets(
     if slot not in SLOTS:
         raise HTTPException(422, f"slot must be one of {', '.join(SLOTS)}")
     club = current_club(session, slug)
+    league = read_league(session)
+    out = club_targets(league, club.id, slot, as_of or date.today(), limit)
     return ClubTargetsOut(
-        **club_targets(read_league(session), club.id, slot, as_of or date.today(), limit)
+        **out,
+        archetypes=target_archetypes(session, league, [c["player_id"] for c in out["candidates"]]),
     )
+
+
+def target_archetypes(session: Session, league: League, ids: list[int]) -> TargetArchetypesOut:
+    """The candidates' archetypes, from the same assignment the engine uses
+    (app.similarity.archetype_store.assign); outside the engine, so the
+    ranking never depends on it."""
+    found = assign(
+        session,
+        ((p, league.style[p].group, league.style[p].embedding) for p in ids if p in league.style),
+    )
+    if found.fit_id is None:
+        return TargetArchetypesOut(fit_id=None, players={}, missing={})
+    players, missing = {}, {}
+    for p in ids:
+        if p in found.players:
+            a = found.players[p]
+            players[p] = PlayerArchetypeOut(fit_id=found.fit_id, **asdict(a))
+        else:
+            missing[p] = "no_style_vector" if p not in league.style else "no_archetypes"
+    return TargetArchetypesOut(fit_id=found.fit_id, players=players, missing=missing)
 
 
 def current_club(session: Session, slug: str) -> Club:
