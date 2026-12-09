@@ -8,6 +8,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.engines import config
 from app.engines.config import POSITION_SLOT, VALUATION_VARIANT
 from app.models import (
     Club,
@@ -53,6 +54,17 @@ class StyleIn:
 
 
 @dataclass(frozen=True)
+class ArchetypeIn:
+    """A player's archetype in the active fit: the nearest centroid in their
+    group to their current style vector (app.similarity.archetypes.nearest)."""
+
+    lineage_id: int
+    name: str  # the newest operator name, else the deterministic default
+    group: str
+    distance: float  # from the player's vector to the centroid, z units
+
+
+@dataclass(frozen=True)
 class ValueIn:
     """The active valuation model's stored prediction with its bargain signal."""
 
@@ -75,6 +87,10 @@ class League:
     club_match_minutes: dict[int, int] = field(default_factory=dict)
     style_build_id: int | None = None
     style: dict[int, StyleIn] = field(default_factory=dict)
+    # Playstyle archetypes, read only when config.TACTICAL_FIT_ENABLED.
+    archetype_fit_id: int | None = None
+    archetype_groups: frozenset[str] = frozenset()  # groups whose fit passed
+    archetypes: dict[int, ArchetypeIn] = field(default_factory=dict)
     valuations: dict[int, ValueIn] = field(default_factory=dict)
 
 
@@ -135,6 +151,8 @@ def read_league(session: Session) -> League:
             league.style[v.player_id] = StyleIn(
                 v.position.value, tuple(float(x) for x in v.embedding)
             )
+    if config.TACTICAL_FIT_ENABLED:
+        read_archetypes(session, league)
     model = session.scalar(
         select(ValuationModel).where(
             ValuationModel.is_active, ValuationModel.variant == VALUATION_VARIANT
@@ -181,3 +199,30 @@ def read_league(session: Session) -> League:
             )
         )
     return league
+
+
+def read_archetypes(session: Session, league: League) -> None:
+    """Assign every player with a style vector to the active fit's nearest
+    archetype in their group (groups that failed the fit get none)."""
+    from app.similarity.archetype_store import active_fit, archetypes, display_names
+    from app.similarity.archetypes import nearest
+    from app.similarity.vectors import METRICS
+
+    fit = active_fit(session)
+    if fit is None:
+        return
+    rows = [x for x in archetypes(session, fit.id) if x.in_use]
+    names = display_names(session, rows)
+    by_group: dict[str, list] = defaultdict(list)
+    for x in sorted(rows, key=lambda x: x.ordinal):
+        by_group[x.position.value].append(x)
+    league.archetype_fit_id = fit.id
+    league.archetype_groups = frozenset(by_group)
+    for pid, v in sorted(league.style.items()):
+        group = by_group.get(v.group)
+        if not group:
+            continue
+        i, d = nearest(list(v.embedding), [[x.centroid_z[m] for m in METRICS] for x in group])
+        league.archetypes[pid] = ArchetypeIn(
+            group[i].lineage_id, names[group[i].lineage_id], v.group, round(d, 4)
+        )

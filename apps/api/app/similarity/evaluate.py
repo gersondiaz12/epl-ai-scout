@@ -120,7 +120,11 @@ def season_vectors(inputs: list[PlayerInput], min_minutes: int) -> dict[str, dic
     return out
 
 
-def stability(session, positions: dict[int, str]) -> dict:
+def season_inputs(
+    session, positions: dict[int, str]
+) -> tuple[list[PlayerInput], list[PlayerInput]]:
+    """Each player's previous-season totals and current-season totals, as
+    separate inputs (no null counts), by their current FPL group."""
     current = session.scalar(select(Season).where(Season.is_current))
     prev_label = previous_label(current.label)
     prev_inputs, cur_totals = [], defaultdict(lambda: defaultdict(int))
@@ -145,6 +149,24 @@ def stability(session, positions: dict[int, str]) -> dict:
         for pid, t in cur_totals.items()
         if pid in positions
     ]
+    return prev_inputs, cur_inputs
+
+
+def current_positions(session) -> dict[int, str]:
+    """Player id -> current FPL group (the current-club row wins)."""
+    return {
+        r.player_id: r.position.value
+        for r in session.scalars(
+            select(PlayerSeasonStats)
+            .join(Season)
+            .where(Season.is_current)
+            .order_by(PlayerSeasonStats.is_current_club)
+        )
+    }
+
+
+def stability(session, positions: dict[int, str]) -> dict:
+    prev_inputs, cur_inputs = season_inputs(session, positions)
     before, after = season_vectors(prev_inputs, 900), season_vectors(cur_inputs, 600)
     out = {}
     for pos in sorted(set(before) & set(after)):
@@ -175,15 +197,7 @@ def main() -> None:
         groups: dict[str, list[PlayerStyleVector]] = defaultdict(list)
         for v in sorted(vectors, key=lambda v: v.player_id):
             groups[v.position.value].append(v)
-        positions = {
-            r.player_id: r.position.value
-            for r in session.scalars(
-                select(PlayerSeasonStats)
-                .join(Season)
-                .where(Season.is_current)
-                .order_by(PlayerSeasonStats.is_current_club)
-            )
-        }
+        positions = current_positions(session)
         roles = tm_roles(session)
         print(f"build v{version.id}, window {version.window_seasons}")
         print(f"\nrole agreement (top {K}, Transfermarkt role; lift = observed / random):")

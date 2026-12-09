@@ -333,7 +333,10 @@ export type Target = {
   score: number;
   /** Gap to the candidate above, or the tie-break that placed them. */
   ranking_note: string | null;
-  components: Record<"position_fit" | "performance" | "style" | "age_fit" | "value_gap", TargetComponent>;
+  components: Record<"position_fit" | "performance" | "style" | "age_fit" | "value_gap", TargetComponent> & {
+    /** Only when the API's tactical-fit flag is on (and never in older shortlist snapshots). */
+    tactical_fit?: TargetComponent;
+  };
 };
 
 export type ClubTargets = {
@@ -531,3 +534,51 @@ export type UnmatchedQueue = {
   total: number;
   limit: number;
 };
+
+// ---------- Operator: playstyle archetypes (app/schemas.py ArchetypesOut) ----------
+
+export type ArchetypeName = {
+  name: string;
+  reason: string;
+  decided_by: string;
+  decided_at: string;
+};
+
+export type ArchetypeMetric = { metric: string; z: number; per90: number };
+
+export type Archetype = {
+  lineage_id: number;
+  position: "DEF" | "MID" | "FWD";
+  ordinal: number;
+  name: string;
+  default_name: string;
+  size: number;
+  in_use: boolean;
+  centroid_z: Record<string, number>;
+  centroid_per90: Record<string, number>;
+  distinctive: ArchetypeMetric[];
+  names: ArchetypeName[];
+};
+
+export type ArchetypeGroupMetrics = {
+  n: number;
+  k: number;
+  sizes: number[];
+  min_size: number;
+  silhouette: number;
+  shuffled_silhouette: number;
+  ari: number | null;
+  role_lift: number | null;
+  passed: boolean;
+};
+
+export type ArchetypeFit = {
+  id: number;
+  fitted_at: string;
+  vector_version_id: number;
+  passed: boolean;
+  is_active: boolean;
+  metrics: Record<string, ArchetypeGroupMetrics>;
+};
+
+export type Archetypes = { fit: ArchetypeFit | null; archetypes: Archetype[] };

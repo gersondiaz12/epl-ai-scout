@@ -24,7 +24,9 @@ from datetime import date
 from typing import Any
 
 FACTS_VERSION = 1
-COMPONENTS = ("position_fit", "performance", "style", "age_fit", "value_gap")
+# tactical_fit exists only when the engine's TACTICAL_FIT_ENABLED is on; a
+# ranking without it gives exactly the facts (and facts_hash) it always did.
+COMPONENTS = ("position_fit", "performance", "style", "tactical_fit", "age_fit", "value_gap")
 
 # Text from data sources (names) is data. Strip anything that could read as
 # markup or a template, and cap the length.
@@ -88,7 +90,7 @@ def build_facts(targets: dict, player_id: int) -> dict | None:
     f.number("decision.score", row["score"], "score", 2)
 
     comps = row["components"]
-    for name in COMPONENTS:
+    for name in (n for n in COMPONENTS if n in comps):
         comp = comps[name]
         f.number(f"components.{name}.score", comp["score"], "score", 2)
         f.number(f"components.{name}.weight", comp["weight"], "fraction", 2)
@@ -114,6 +116,10 @@ def build_facts(targets: dict, player_id: int) -> dict | None:
         f.text("components.style.best_match.name", best["name"])
         f.code("components.style.best_match.slot", best["main_slot"])
         f.number("components.style.best_match.similarity", best["similarity"], "similarity", 1)
+
+    if "tactical_fit" in comps and comps["tactical_fit"]["raw"].get("candidate"):
+        archetype = comps["tactical_fit"]["raw"]["candidate"]["name"]
+        f.text("components.tactical_fit.archetype", archetype)
 
     raw = comps["age_fit"]["raw"]
     f.number("components.age_fit.age", raw.get("age"), "years", 0)
@@ -141,6 +147,12 @@ def build_facts(targets: dict, player_id: int) -> dict | None:
         "config_version": targets["config_version"],
         "style_build_id": targets["inputs"].get("style_build_id"),
         "valuation_model_version": comps["value_gap"]["raw"].get("model_version"),
+        # Only with tactical fit on, so the facts are unchanged while it's off.
+        **(
+            {"archetype_fit_id": targets["inputs"]["archetype_fit_id"]}
+            if "archetype_fit_id" in targets["inputs"]
+            else {}
+        ),
         "values": f.values,
         "units": f.units,
     }

@@ -103,6 +103,8 @@ export function groupFacts(facts: ReportFacts): FactGroup[] {
 
   for (const col of COMPONENT_COLUMNS) {
     const base = `components.${col.key}`;
+    // tactical_fit exists only when the API's flag is on: skip a component with no facts at all.
+    if (!Object.keys(v).some((k) => k.startsWith(`${base}.`))) continue;
     const missing = v[`${base}.missing`];
     for (const k of ["score", "weight", "contribution", "missing"]) used.add(`${base}.${k}`);
     const extra: (FactRow | null)[] = [];

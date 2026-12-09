@@ -446,3 +446,48 @@ class ReasonIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str = Field(min_length=1, max_length=500)
+
+
+# ---------- Playstyle archetypes (operator console) ----------
+
+
+class ArchetypeNameOut(BaseModel):
+    name: str
+    reason: str
+    decided_by: str
+    decided_at: datetime
+
+
+class ArchetypeOut(BaseModel):
+    lineage_id: int  # identity across fits; operator names attach to it
+    position: str  # FPL group
+    ordinal: int
+    name: str  # the newest operator name, else default_name
+    default_name: str  # from the centroid's most distinctive metrics
+    size: int
+    in_use: bool  # false when the group failed the fit's checks
+    centroid_z: dict[str, float]
+    centroid_per90: dict[str, float]
+    distinctive: list[dict[str, Any]]  # [{metric, z, per90}] by |z|
+    names: list[ArchetypeNameOut]  # operator names, newest first
+
+
+class ArchetypeFitOut(BaseModel):
+    id: int
+    fitted_at: datetime
+    vector_version_id: int
+    passed: bool
+    is_active: bool
+    metrics: dict[str, Any]  # per group: silhouette, shuffled control, ARI, sizes, passed
+
+
+class ArchetypesOut(BaseModel):
+    fit: ArchetypeFitOut | None  # the active fit, else the newest; None before any fit
+    archetypes: list[ArchetypeOut]
+
+
+class ArchetypeNameIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=40)
+    reason: str = Field(min_length=1, max_length=500)

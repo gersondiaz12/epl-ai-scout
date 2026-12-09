@@ -5,6 +5,7 @@ from app.routers import (
     in_form,
     me,
     operator,
+    operator_archetypes,
     operator_identity,
     players,
     positions,
@@ -23,6 +24,7 @@ app.include_router(positions.router)
 app.include_router(me.router)
 app.include_router(operator.router)
 app.include_router(operator_identity.router)
+app.include_router(operator_archetypes.router)
 app.include_router(reports.router)
 
 

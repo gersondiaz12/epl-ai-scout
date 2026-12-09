@@ -86,3 +86,9 @@ def value_gap(bargain_log: float, saturation: float) -> float:
 def style(similarities: list[float]) -> float:
     """The best similarity (0-100) to a player the club succeeds with, / 100."""
     return rounded(max(similarities) / 100)
+
+
+def tactical_fit(same_minutes: float, total_minutes: float) -> float:
+    """The share of the club's successful players' minutes (those with an
+    archetype in the candidate's group) played by the candidate's archetype."""
+    return rounded(clip01(same_minutes / total_minutes))

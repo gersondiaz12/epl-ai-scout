@@ -740,6 +740,93 @@ class PlayerStyleVector(Base):
     )
 
 
+class StyleArchetypeFit(Base):
+    """One fit of playstyle archetypes over one style build
+    (app/similarity/archetypes.py): its settings, per-group metrics against
+    the bars, and whether it passed. Immutable; at most one is active, and
+    only a passing fit can be."""
+
+    __tablename__ = "style_archetype_fits"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    vector_version_id: Mapped[int] = mapped_column(
+        ForeignKey("style_vector_versions.id", ondelete="RESTRICT")
+    )
+    previous_fit_id: Mapped[int | None] = mapped_column(
+        ForeignKey("style_archetype_fits.id", ondelete="RESTRICT")
+    )
+    settings: Mapped[dict] = mapped_column(JSONB)  # algorithm, K per group, bars, seed
+    metrics: Mapped[dict] = mapped_column(JSONB)  # per group: silhouette, ARI, sizes, passed...
+    passed: Mapped[bool] = mapped_column(Boolean)  # at least one group passed
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True)
+
+    __table_args__ = (
+        Index(
+            "uq_style_archetype_fits_active",
+            "is_active",
+            unique=True,
+            postgresql_where=text("is_active"),
+        ),
+        CheckConstraint("NOT is_active OR passed", name="active_needs_pass"),
+    )
+
+
+class StyleArchetype(Base):
+    """One archetype of a fit: its centroid (z-scores and per-90s), size and
+    deterministic name. `lineage_id` is the archetype's identity across fits;
+    operator names attach to it. `in_use` is false when its group failed the
+    fit's bars, so the engine never assigns it."""
+
+    __tablename__ = "style_archetypes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fit_id: Mapped[int] = mapped_column(ForeignKey("style_archetype_fits.id", ondelete="CASCADE"))
+    position: Mapped[Position] = mapped_column(
+        Enum(
+            Position,
+            name="player_position",
+            values_callable=lambda e: [m.value for m in e],
+            create_type=False,
+        )
+    )
+    ordinal: Mapped[int] = mapped_column(Integer)
+    lineage_id: Mapped[int] = mapped_column(Integer)
+    centroid_z: Mapped[dict] = mapped_column(JSONB)
+    centroid_per90: Mapped[dict] = mapped_column(JSONB)
+    size: Mapped[int] = mapped_column(Integer)
+    default_name: Mapped[str] = mapped_column(String(80))
+    distinctive: Mapped[list] = mapped_column(JSONB)  # [{metric, z, per90}] by |z|
+    in_use: Mapped[bool] = mapped_column(Boolean)
+
+    __table_args__ = (
+        UniqueConstraint("fit_id", "position", "ordinal", name="uq_style_archetypes_fit_ordinal"),
+        UniqueConstraint("fit_id", "lineage_id", name="uq_style_archetypes_fit_lineage"),
+        Index("ix_style_archetypes_lineage", "lineage_id"),
+    )
+
+
+class StyleArchetypeName(Base):
+    """An operator's name for an archetype lineage. Append-only: the newest
+    row wins, older ones are kept. Display only; never changes a score."""
+
+    __tablename__ = "style_archetype_names"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lineage_id: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(40))
+    reason: Mapped[str] = mapped_column(String(500))
+    decided_by: Mapped[str] = mapped_column(String(100))
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("length(btrim(name)) > 0", name="name_not_blank"),
+        CheckConstraint("length(btrim(reason)) > 0", name="reason_not_blank"),
+        Index("ix_style_archetype_names_lineage", "lineage_id", "id"),
+    )
+
+
 # ---------- Scouting reports (written by Claude, numbers checked by app/reports) ----------
 
 # The engine's slots (app/engines/config.py SLOTS; tests/test_report_tables.py

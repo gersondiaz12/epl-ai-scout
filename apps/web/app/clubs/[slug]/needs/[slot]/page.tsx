@@ -10,7 +10,7 @@ import { PageLoading } from "@/components/page-loading";
 import { SiteHeader } from "@/components/site-header";
 import { NotAvailable } from "@/components/ui/not-available";
 import { Severity } from "@/components/ui/severity";
-import { COMPONENT_COLUMNS, TargetComponents } from "@/components/target-components";
+import { columnsFor, TargetComponents } from "@/components/target-components";
 import { db } from "@/db";
 import { formatDate, formatMinutes, formatNumber, formatPercent } from "@/lib/format";
 import { getCurrentUser } from "@/lib/session";
@@ -211,9 +211,10 @@ async function TargetsContent({ params }: Pick<PageProps<"/clubs/[slug]/needs/[s
 
             <div className="chart-note flex flex-col gap-2">
               <p>
-                Each candidate is scored from 0 to 1 on five measures, then ranked by their
-                weighted mean:{" "}
-                {COMPONENT_COLUMNS.map((col, i) => (
+                Each candidate is scored from 0 to 1 on{" "}
+                {columnsFor(t.weights).length === 5 ? "five" : "six"} measures, then ranked by
+                their weighted mean:{" "}
+                {columnsFor(t.weights).map((col, i) => (
                   <span key={col.key}>
                     {i ? ", " : ""}
                     {col.long[0].toLowerCase() + col.long.slice(1)} (

@@ -144,12 +144,37 @@ AGE_FIT = (18, 22, 27, 33)
 VALUE_GAP_SATURATION = math.log(2)
 VALUATION_VARIANT = "with_prev"  # the active model whose bargain signal is used
 
+# Tactical fit (playstyle archetypes, app/similarity/archetypes.py). Off by
+# default: rankings, weights and CONFIG_VERSION are then exactly as before.
+# On: half of style's weight moves to tactical_fit, so playstyle isn't counted
+# twice and the weights still sum to 1.
+TACTICAL_FIT_ENABLED = False
+TACTICAL_FIT_WEIGHTS = {
+    "position_fit": 0.20,
+    "performance": 0.30,
+    "style": 0.10,
+    "tactical_fit": 0.10,
+    "age_fit": 0.15,
+    "value_gap": 0.15,
+}
+# Left out of CONFIG_VERSION while the flag is off, so the version (and saved
+# shortlists' "rules changed" check) is unchanged until it's switched on.
+_FLAGGED = ("TACTICAL_FIT_ENABLED", "TACTICAL_FIT_WEIGHTS")
+
+
+def target_weights() -> dict[str, float]:
+    """The ranking's weights: TARGET_WEIGHTS unless tactical fit is on."""
+    return TACTICAL_FIT_WEIGHTS if TACTICAL_FIT_ENABLED else TARGET_WEIGHTS
+
 
 def _version() -> str:
     values = {
         k: v
         for k, v in globals().items()
-        if k.isupper() and k != "CONFIG_VERSION" and not k.startswith("_")
+        if k.isupper()
+        and k != "CONFIG_VERSION"
+        and not k.startswith("_")
+        and (TACTICAL_FIT_ENABLED or k not in _FLAGGED)
     }
     return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()[:12]
 

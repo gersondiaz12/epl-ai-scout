@@ -106,6 +106,32 @@ def value_gap(comp: dict) -> str:
     )
 
 
+def tactical_fit(comp: dict, club: str) -> str:
+    missing = comp["missing"]
+    if missing == "no_successful_player":
+        return (
+            f"{club} has no player who meets the style bar ({ordinal(SUCCESS_PERCENTILE)} "
+            f"percentile in their own position with half the club's minutes): {NEUTRAL_NOTE}."
+        )
+    if missing == "no_archetype":
+        return f"No playstyle archetype (no style profile): {NEUTRAL_NOTE}."
+    if missing == "no_archetypes":
+        return f"No archetypes for this position group (its fit failed the checks): {NEUTRAL_NOTE}."
+    if missing == "no_comparable_archetype":
+        return (
+            f"None of the players {club} does well with here has an archetype in this "
+            f"position group: {NEUTRAL_NOTE}."
+        )
+    raw = comp["raw"]
+    mine = raw["candidate"]
+    total = sum(r["minutes"] for r in raw["club_mix"])
+    same = next((r["minutes"] for r in raw["club_mix"] if r["lineage_id"] == mine["lineage_id"]), 0)
+    return (
+        f"Plays as {mine['name']}: {same:,} of the {total:,} minutes {club} gets from the "
+        f"players it does well with here come from that archetype."
+    )
+
+
 def explain(comps: dict, slot: str, club: str) -> None:
     """Add a `reason` to every component, in place."""
     label = SLOT_LABELS[slot].lower()
@@ -114,6 +140,8 @@ def explain(comps: dict, slot: str, club: str) -> None:
     comps["style"]["reason"] = style(comps["style"], club)
     comps["age_fit"]["reason"] = age_fit(comps["age_fit"])
     comps["value_gap"]["reason"] = value_gap(comps["value_gap"])
+    if "tactical_fit" in comps:  # only when config.TACTICAL_FIT_ENABLED
+        comps["tactical_fit"]["reason"] = tactical_fit(comps["tactical_fit"], club)
 
 
 def ranking_notes(ranked: list[dict]) -> None:

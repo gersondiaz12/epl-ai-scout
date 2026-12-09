@@ -3,11 +3,19 @@ import type { Target } from "@/lib/types";
 
 export type ComponentKey = keyof Target["components"];
 
-/** The target ranking's five measures, in display order. */
+/**
+ * The target ranking's measures, in display order. tactical_fit exists only
+ * when the API's flag is on, so show the columns the response weights.
+ */
 export const COMPONENT_COLUMNS: { key: ComponentKey; title: string; long: string }[] = [
   { key: "position_fit", title: "Position", long: "Position fit" },
   { key: "performance", title: "Performance", long: "Performance against the club's incumbents" },
   { key: "style", title: "Style", long: "Style similarity to players the club does well with" },
+  {
+    key: "tactical_fit",
+    title: "Tactical fit",
+    long: "Playstyle archetype shared with players the club does well with",
+  },
   { key: "age_fit", title: "Age", long: "Age fit" },
   { key: "value_gap", title: "Value", long: "Predicted value against Transfermarkt value" },
 ];
@@ -17,6 +25,11 @@ export const COMPONENT_COLUMNS: { key: ComponentKey; title: string; long: string
  * total, and the reason. Every value comes from the API (live, or a stored
  * shortlist snapshot); nothing is computed here.
  */
+/** The columns a response (or snapshot) actually weights. */
+export function columnsFor(weights: Record<string, number>) {
+  return COMPONENT_COLUMNS.filter((col) => col.key in weights);
+}
+
 export function TargetComponents({
   components,
   weights,
@@ -25,9 +38,14 @@ export function TargetComponents({
   weights: Record<string, number>;
 }) {
   return (
-    <dl className="grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-5">
-      {COMPONENT_COLUMNS.map((col) => {
+    <dl
+      className={`grid gap-px bg-border sm:grid-cols-2 ${
+        columnsFor(weights).length > 5 ? "xl:grid-cols-3" : "xl:grid-cols-5"
+      }`}
+    >
+      {columnsFor(weights).map((col) => {
         const c = components[col.key];
+        if (!c) return null;
         return (
           <div
             key={col.key}
@@ -95,7 +113,9 @@ export function ComponentComparison({
           </tr>
         </thead>
         <tbody>
-          {COMPONENT_COLUMNS.map((col) => (
+          {COMPONENT_COLUMNS.filter(
+            (col) => col.key in added.weights || (today !== null && col.key in today.weights),
+          ).map((col) => (
             <tr key={col.key}>
               <th scope="row" className="font-normal">
                 {col.title}
@@ -120,6 +140,7 @@ export function ComponentComparison({
 
 function ScoreCell({ scores, k }: { scores: Scores; k: ComponentKey }) {
   const c = scores.components[k];
+  if (!c) return <span className="text-xs text-fg-muted">Not in this version</span>;
   return (
     <span className="inline-flex flex-wrap items-baseline justify-end gap-x-2">
       {c.missing ? (

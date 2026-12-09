@@ -103,6 +103,15 @@
 - **Search:** exact Euclidean search (`<->`) with a btree index on (version, position). No ANN index below about 10k vectors per build: HNSW is approximate and loses recall under filters.
 - **Checks:** run `npm run api:similarity:evaluate` after changing anything above. DEF and MID need a role-agreement lift of at least 1.5.
 
+## Playstyle archetypes (`app/similarity/archetypes*.py`, `archetype_store.py`)
+
+- **Fit rarely, assign every time.** A fit is an explicit operator step (`npm run api:archetypes:fit`), never part of `api:ingest`. It runs Ward clustering per FPL group (DEF, MID, FWD; no goalkeepers) on the current build's stored embeddings, input sorted by player id, so it's deterministic. A player's archetype is the nearest stored centroid at read time (ties go to the lower ordinal); assignments have no table.
+- **K is fixed per group** in `archetypes.K`, chosen once from `npm run api:archetypes:explore` (the smallest k within 0.02 of the best silhouette, every cluster ≥ 10). Re-run explore before changing it.
+- **Checks per group:** silhouette ≥ 0.20, at least 0.05 above the same k on shuffled features, cross-season ARI ≥ 0.30, every cluster ≥ 10 players. A failed group is stored with `in_use = false` and its candidates score neutral (`no_archetypes`). Transfermarkt role lift is reported, not a bar.
+- **Versions:** each fit is a fingerprinted `style_archetype_fits` row; an unchanged refit writes nothing. Only a passing fit can be active (a database check), and only `npm run api:archetypes:activate -- FIT_ID` activates one. Activating changes rankings when the flag is on, so ask first.
+- **Stable labels:** a refit matches each new centroid to the previous fit's in the same group (Hungarian, within 1.0 z) and inherits its `lineage_id`; unmatched clusters start a new lineage, and old ones are never reused.
+- **Names:** `default_name` comes from the centroid's most distinctive z-scores through the phrase table (weight-0 metrics skipped). Operators rename a lineage in `/operator/archetypes` (append-only `style_archetype_names`, the newest wins, reason required). A name is display only: it never changes a score or `CONFIG_VERSION`.
+
 ## Engines (`app/engines/`)
 
 **Rules (approved):**
@@ -124,6 +133,7 @@
   - the club's own players are never candidates; they're counted under `excluded`;
   - each component also has a `contribution` (the contributions add up to the score) and a `reason`. Each candidate has a `ranking_note` with the gap to the one above, or the tie-break that placed them. Reasons are built only from the raw numbers, in `reasons.py`;
   - style compares a candidate with the players the club "succeeds with", using the same similarity score as `GET /players/{id}/similar` (`app.similarity.vectors.similarity`). "Succeeds with" means a club player with a style vector who scores at least the 60th percentile on their own main position's metrics, with at least half the club's match minutes. Players in the need's slot are used first, then its FPL group.
+- **Tactical fit (flagged, off by default):** with `config.TACTICAL_FIT_ENABLED`, target ranking adds a sixth component, `tactical_fit` = the club's successful minutes in the candidate's archetype / its successful minutes with any archetype in the candidate's group, and uses `TACTICAL_FIT_WEIGHTS` (style .10, tactical_fit .10). With the flag off, no component, input or key is added and `CONFIG_VERSION` ignores the flagged settings, so rankings are byte-identical (`tests/test_engine_tactical_fit.py` checks them against `tests/golden/targets_flag_off.json`). Clustering lives in `app/similarity/`, outside the engine; the engine only reads stored centroids, so the no-ML rule still holds.
 - **Missing data** scores `NEUTRAL` (0.5) with a `missing` reason. It's never dropped and never scored 0.
 - **Tests:** `tests/test_engine_needs.py` and `tests/test_engine_targets.py` hold a six-club fixture league whose answers are derived by hand in their docstrings. Re-derive them before changing a formula or weight.
 

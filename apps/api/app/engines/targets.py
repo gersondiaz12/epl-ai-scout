@@ -1,7 +1,7 @@
 """Target ranking: for one of a club's needs (a slot), the league players who
 fit best. Deterministic; every component is a formula in
 app.engines.components over the raw numbers reported beside it, weighted by
-config.TARGET_WEIGHTS.
+config.target_weights() (TARGET_WEIGHTS unless tactical fit is on).
 
 Candidates for club C, slot S: current league players at other clubs whose
 main position is S or who list S as another position, with at least
@@ -23,6 +23,11 @@ reason (own_club, under_minutes); no player of club C is ever a candidate.
 - age_fit: piecewise linear over AGE_FIT, on the age at as_of.
 - value_gap: 0.5 + bargain_log / (2 * VALUE_GAP_SATURATION), clipped, from the
   active VALUATION_VARIANT model's stored prediction.
+- tactical_fit (only when config.TACTICAL_FIT_ENABLED): of the minutes at the
+  club of the players it succeeds with (as for style) who have an archetype
+  in the candidate's group, the share played by the candidate's archetype.
+  Archetypes come from the active fit (app.similarity.archetypes). Off, the
+  component doesn't exist and everything is exactly as before.
 A component whose data is missing scores NEUTRAL and says why ("missing").
 Score = weighted mean. Ties: score, then performance, then minutes this
 season (all descending), then player id.
@@ -33,6 +38,7 @@ from datetime import date
 from math import dist
 
 from app.engines import components as c
+from app.engines import config
 from app.engines.config import (
     AGE_FIT,
     CANDIDATE_MIN_MINUTES,
@@ -44,7 +50,6 @@ from app.engines.config import (
     SLOT_LABELS,
     SUCCESS_MINUTES_SHARE,
     SUCCESS_PERCENTILE,
-    TARGET_WEIGHTS,
     VALUE_GAP_SATURATION,
 )
 from app.engines.inputs import League, PlayerIn
@@ -125,6 +130,39 @@ def style_component(league: League, cand: PlayerIn, successful: list[dict]) -> d
     return {"score": c.style([r["similarity"] for r in rows]), "missing": None, "raw": raw}
 
 
+def tactical_fit_component(league: League, cand: PlayerIn, successful: list[dict]) -> dict:
+    raw: dict = {"fit_id": league.archetype_fit_id, "candidate": None, "club_mix": []}
+    if not successful:
+        return {"score": NEUTRAL, "missing": "no_successful_player", "raw": raw}
+    mine = league.archetypes.get(cand.player_id)
+    if mine is None:
+        group = league.style[cand.player_id].group if cand.player_id in league.style else None
+        missing = (
+            "no_archetypes"
+            if group is not None and group not in league.archetype_groups
+            else "no_archetype"
+        )
+        return {"score": NEUTRAL, "missing": missing, "raw": raw}
+    raw["candidate"] = {"lineage_id": mine.lineage_id, "name": mine.name, "distance": mine.distance}
+    mix: dict[int, dict] = {}
+    for s in successful:
+        theirs = league.archetypes.get(s["player_id"])
+        if theirs is None or theirs.group != mine.group:
+            continue
+        row = mix.setdefault(
+            theirs.lineage_id,
+            {"lineage_id": theirs.lineage_id, "name": theirs.name, "minutes": 0, "players": []},
+        )
+        row["minutes"] += s["minutes_at_club"]
+        row["players"].append(s["player_id"])
+    if not mix:
+        return {"score": NEUTRAL, "missing": "no_comparable_archetype", "raw": raw}
+    raw["club_mix"] = sorted(mix.values(), key=lambda r: (-r["minutes"], r["lineage_id"]))
+    same = mix.get(mine.lineage_id, {"minutes": 0})["minutes"]
+    total = sum(r["minutes"] for r in mix.values())
+    return {"score": c.tactical_fit(same, total), "missing": None, "raw": raw}
+
+
 def club_targets(
     league: League, club_id: int, slot: str, as_of: date, limit: int | None = None
 ) -> dict:
@@ -145,6 +183,8 @@ def club_targets(
         else:
             candidates.append(p)
     perf = slot_performance(league, slot, {p.player_id for p in candidates})
+    weights = config.target_weights()
+    tactical = config.TACTICAL_FIT_ENABLED
 
     ranked = []
     for p in candidates:
@@ -173,6 +213,8 @@ def club_targets(
                 "raw": perf_raw,
             }
         comps["style"] = style_component(league, p, successful)
+        if tactical:
+            comps["tactical_fit"] = tactical_fit_component(league, p, successful)
         age = age_on(p.birth_date, as_of)
         comps["age_fit"] = (
             {"score": NEUTRAL, "missing": "unknown_age", "raw": {"age": None, "bounds": AGE_FIT}}
@@ -194,14 +236,14 @@ def club_targets(
                     "saturation": round(VALUE_GAP_SATURATION, DECIMALS),
                 },
             }
-        total_weight = sum(TARGET_WEIGHTS.values())
+        total_weight = sum(weights.values())
         for name, comp in comps.items():
-            comp["weight"] = TARGET_WEIGHTS[name]
+            comp["weight"] = weights[name]
             comp.setdefault("missing", None)
             # Its share of the score: the contributions add up to it.
             comp["contribution"] = c.rounded(comp["weight"] * comp["score"] / total_weight)
         explain(comps, slot, league.clubs[club_id][1])
-        score = c.combine({k: v["score"] for k, v in comps.items()}, TARGET_WEIGHTS)
+        score = c.combine({k: v["score"] for k, v in comps.items()}, weights)
         slug, club_name = league.clubs[p.club_id]
         ranked.append(
             {
@@ -236,13 +278,14 @@ def club_targets(
         "as_of": as_of,
         "season": league.season,
         "config_version": CONFIG_VERSION,
-        "weights": TARGET_WEIGHTS,
+        "weights": weights,
         "need": {"rank": need["rank"], "score": need["score"], "severity": need["severity"]},
         "inputs": {
             "positions_captured_on": league.positions_captured_on,
             "style_build_id": league.style_build_id,
             "valuation_model_version": valuation_versions[0] if valuation_versions else None,
             "club_match_minutes": league.club_match_minutes.get(club_id, 0),
+            **({"archetype_fit_id": league.archetype_fit_id} if tactical else {}),
         },
         "incumbent_level": None if incumbent is None else round(incumbent, 1),
         "successful_players": {"basis": basis, "players": successful},

@@ -2,7 +2,7 @@
 
 import { refresh, updateTag } from "next/cache";
 import type { ActionState } from "@/lib/action-state";
-import { resolveUnmatched, type ResolveAction } from "@/lib/api-auth";
+import { renameArchetype, resolveUnmatched, type ResolveAction } from "@/lib/api-auth";
 import { requireOperator } from "@/lib/session";
 
 /**
@@ -66,4 +66,41 @@ export async function resolveRecordAction(_prev: ActionState, form: FormData): P
   }
   refresh();
   return { status: "ok", message: "Decision saved. The record closes on the next matcher run." };
+}
+
+const NAME_MAX = 40;
+
+/**
+ * Operators only: give an archetype lineage a new display name, with a reason.
+ * Names are append-only (the newest wins) and never change a score. FastAPI
+ * checks the role again and that the lineage exists.
+ */
+export async function renameArchetypeAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  await requireOperator("/operator/archetypes");
+  const lineageId = Number(form.get("lineageId"));
+  const name = String(form.get("name") ?? "").trim();
+  const reason = String(form.get("reason") ?? "").trim();
+  if (!Number.isSafeInteger(lineageId) || lineageId <= 0) {
+    return { status: "error", message: "That archetype wasn't found." };
+  }
+  if (!name || name.length > NAME_MAX) {
+    return { status: "error", message: `Give a name (up to ${NAME_MAX} characters).` };
+  }
+  if (!reason || reason.length > REASON_MAX) {
+    return { status: "error", message: `Give a reason (up to ${REASON_MAX} characters).` };
+  }
+  const result = await renameArchetype(lineageId, { name, reason });
+  if (!result.ok) {
+    const message =
+      result.status === 422
+        ? (result.detail ?? "That name wasn't accepted.")
+        : result.status === 404
+          ? "That archetype wasn't found."
+          : result.status === 401 || result.status === 403
+            ? "Only operators can rename archetypes. Sign in again."
+            : "The data service didn't answer. Try again.";
+    return { status: "error", message };
+  }
+  refresh();
+  return { status: "ok", message: "Name saved. It shows wherever this archetype is named." };
 }

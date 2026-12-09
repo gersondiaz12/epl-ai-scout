@@ -2,6 +2,8 @@ import "server-only";
 import { headers } from "next/headers";
 import { auth } from "./auth";
 import type {
+  Archetypes,
+  ArchetypeName,
   MatchDecision,
   OperatorStatus,
   ReportHistory,
@@ -146,4 +148,38 @@ export async function resolveUnmatched(
     return { ok: false, status: response.status, detail };
   }
   return { ok: true, decisions: ((await response.json()) as { items: MatchDecision[] }).items };
+}
+
+// ---------- Operator: playstyle archetypes (FastAPI checks the operator role) ----------
+
+/** The active archetype fit (else the newest) with its archetypes and operator names. */
+export function getArchetypes(): Promise<Archetypes> {
+  return authGet<Archetypes>("/operator/archetypes");
+}
+
+export type RenameResult =
+  | { ok: true; name: ArchetypeName }
+  | { ok: false; status: number; detail: string | null };
+
+/** Add an operator name for one archetype lineage (append-only; the newest wins). */
+export async function renameArchetype(
+  lineageId: number,
+  body: { name: string; reason: string },
+): Promise<RenameResult> {
+  const response = await fetch(`${API_URL}/operator/archetypes/${lineageId}/names`, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      authorization: `Bearer ${await apiToken()}`,
+    },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const json = await response.json().catch(() => null);
+    const detail = typeof json?.detail === "string" ? json.detail : null;
+    return { ok: false, status: response.status, detail };
+  }
+  return { ok: true, name: (await response.json()) as ArchetypeName };
 }

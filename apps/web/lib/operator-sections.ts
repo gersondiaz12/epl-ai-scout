@@ -8,6 +8,7 @@ export const OPERATOR_SECTIONS = [
   { key: "identity", href: "/operator/identity", label: "Identity" },
   { key: "ingestion", href: "/operator/ingestion", label: "Ingestion" },
   { key: "valuation", href: "/operator/valuation", label: "Valuation" },
+  { key: "archetypes", href: "/operator/archetypes", label: "Archetypes" },
   { key: "reports", href: "/operator/reports", label: "Report checks" },
 ] as const;
 
