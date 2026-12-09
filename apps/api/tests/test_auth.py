@@ -211,6 +211,55 @@ def test_every_protected_route_checks_the_token(api):
             assert api.request(method, url).status_code == 401, f"{method} {path} let me in"
 
 
+def _operator_routes():
+    """Every /operator route of every router module in app.routers (read from
+    the routers themselves: FastAPI 0.162 wraps included routers in app.routes)."""
+    import importlib
+    import pkgutil
+
+    from fastapi.routing import APIRoute
+
+    import app.routers as routers
+
+    found = []
+    for mod in pkgutil.iter_modules(routers.__path__):
+        router = getattr(importlib.import_module(f"app.routers.{mod.name}"), "router", None)
+        for r in getattr(router, "routes", []):
+            if isinstance(r, APIRoute) and r.path.startswith("/operator"):
+                found.append(r)
+    return found
+
+
+def _dependency_calls(dependant):
+    for d in dependant.dependencies:
+        yield d.call
+        yield from _dependency_calls(d)
+
+
+def test_every_operator_route_requires_the_operator_role():
+    """Every route under /operator depends on require_operator. Read from the
+    app's routes, so a new operator endpoint can't skip the role check."""
+    from app.auth import require_operator
+
+    routes = _operator_routes()
+    assert routes, "no operator routes found"
+    for r in routes:
+        assert require_operator in set(_dependency_calls(r.dependant)), f"{r.path} skips the role"
+
+
+def test_every_operator_route_refuses_a_scout(api):
+    """A valid scout token gets 403 on every method of every /operator path,
+    before any body or parameter is read."""
+    paths = {p: ops for p, ops in app.openapi()["paths"].items() if p.startswith("/operator")}
+    assert "/operator/status" in paths
+    scout = bearer(token(role="scout"))
+    for path, ops in paths.items():
+        url = re.sub(r"\{[^}]+\}", "1", path)
+        for method in ops:
+            r = api.request(method, url, headers=scout)
+            assert r.status_code == 403, f"{method} {path} answered {r.status_code} to a scout"
+
+
 def test_alembic_ignores_the_auth_schema(engine):
     """apps/web's tables live in `auth` (Drizzle). Alembic must see no drift
     from them, so it never generates a migration that drops or alters them."""

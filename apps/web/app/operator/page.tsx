@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { AccountNav } from "@/components/account-nav";
-import { PageLoading } from "@/components/page-loading";
-import { SiteHeader } from "@/components/site-header";
+import { OperatorLoading } from "@/components/operator-loading";
 import { getOperatorStatus } from "@/lib/api-auth";
 import { formatDate, MISSING } from "@/lib/format";
+import { formatSeason } from "@/lib/season";
 import { requireOperator } from "@/lib/session";
 import { refreshFootballCache } from "./actions";
 
@@ -14,27 +13,25 @@ export const metadata: Metadata = { title: "EPL AI Scout" };
 
 export default function OperatorPage() {
   return (
-    <Suspense fallback={<PageLoading label="Loading data status…" />}>
+    <Suspense fallback={<OperatorLoading label="Loading data status…" />}>
       <OperatorContent />
     </Suspense>
   );
 }
 
 async function OperatorContent() {
-  const user = await requireOperator("/operator"); // 404 for scouts
+  await requireOperator("/operator"); // 404 for scouts; the layout's check isn't enough
   // FastAPI checks the operator role again, from the JWT.
   const status = await getOperatorStatus();
 
   return (
     <>
-      <SiteHeader season={status.current_season ?? undefined} />
-      <main className="container-page flex-1 py-6 sm:py-10">
-        <div className="layout-sidebar">
-          <AccountNav current="operator" role={user.role} />
-          <div className="stack [--stack-gap:1.5rem]">
             <header className="flex flex-col gap-1">
               <h1 className="text-xl font-semibold sm:text-2xl">Operator</h1>
-              <p className="text-fg-muted">How current the stored data is.</p>
+              <p className="text-fg-muted">
+                How current the stored data is
+                {status.current_season ? <> for the {formatSeason(status.current_season)} season</> : null}.
+              </p>
             </header>
 
             <section className="panel" aria-labelledby="snapshots-heading">
@@ -132,9 +129,6 @@ async function OperatorContent() {
                 </button>
               </form>
             </section>
-          </div>
-        </div>
-      </main>
     </>
   );
 }
