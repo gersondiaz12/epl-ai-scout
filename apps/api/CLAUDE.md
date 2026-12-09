@@ -69,6 +69,11 @@
   - They're append-only: a new decision supersedes the old one, which is kept, never deleted.
   - Every decision needs a reason.
 - The matcher applies decisions first and only reads them, so no run ever overwrites a manual decision or changes a `manual` link.
+- **Operator console** (`app/identity/review.py`, `app/routers/operator_identity.py`, operator role only): the same decisions, made through `resolve.decide`.
+  - Confirm match → `link`; reject all candidates → one `reject` per candidate; out of scope → `no_match` on the record's external id or player id.
+  - The request carries only the record id, a candidate key (which must be one of that record's stored candidates) and a reason. A record no longer open → 409.
+  - `decided_by` is `operator:<user id>`; apps/web turns it into the account name.
+  - Withdrawals (`undo`) are notes superseded by themselves, so the API flags them as `withdrawal`.
 - Removing or moving a link deletes the data loaded through it. A new manual link gets its data on the source's next run.
 
 ## Valuation features (`app/valuation/features.py`)

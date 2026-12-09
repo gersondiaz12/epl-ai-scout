@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models import Position
 
@@ -363,3 +363,86 @@ class OperatorStatusOut(BaseModel):
     snapshots: list[SnapshotStatusOut]
     valuation_models: list[ValuationModelStatusOut]
     style_build: StyleBuildStatusOut | None
+
+
+# ---------- Operator: identity review queue ----------
+
+
+class CandidateOut(BaseModel):
+    """A possible counterpart the matcher considered, as it stored it. For a
+    source record the candidates are our players (`player_id` set); for one of
+    our players they're source records (`key` is the external id)."""
+
+    key: str
+    player_id: int | None
+    name: str | None
+    birth_date: date | None
+    club: str | None
+    score: float | None
+    stage: str | None
+    failed_on: str | None
+    claimed_by: list[str] | None  # "ambiguous": the players competing for it
+
+
+class MatchDecisionOut(BaseModel):
+    id: int
+    source: str
+    decision: Literal["link", "reject", "no_match"]
+    external_id: str | None
+    player_id: int | None
+    player_name: str | None
+    reason: str
+    decided_by: str  # "operator:<user id>" from the console, a name from the CLI
+    decided_at: datetime
+    active: bool
+    # A withdrawal note (resolve.undo): it records who withdrew `withdraws` and why;
+    # it never decides anything itself.
+    withdrawal: bool
+    withdraws: int | None
+
+
+class UnmatchedRecordOut(BaseModel):
+    id: int
+    source: str
+    dataset: str
+    side: Literal["source_record", "our_player"]
+    external_id: str | None
+    player_id: int | None
+    name: str
+    birth_date: date | None
+    club_name: str | None
+    reason: str
+    candidates: list[CandidateOut]
+    first_seen_at: datetime | None
+    last_seen_at: datetime | None
+    decisions: list[MatchDecisionOut]  # active decisions about this record, newest first
+
+
+class SourceQueueOut(BaseModel):
+    source: str
+    open: int
+
+
+class UnmatchedQueueOut(BaseModel):
+    sources: list[SourceQueueOut]
+    source: str | None
+    items: list[UnmatchedRecordOut]
+    total: int
+    limit: int
+
+
+class MatchDecisionsOut(BaseModel):
+    items: list[MatchDecisionOut]
+
+
+class LinkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_key: str = Field(min_length=1, max_length=64)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ReasonIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)

@@ -2,11 +2,13 @@ import "server-only";
 import { headers } from "next/headers";
 import { auth } from "./auth";
 import type {
+  MatchDecision,
   OperatorStatus,
   ReportHistory,
   SavedReport,
   ScoutingReport,
   StoredReport,
+  UnmatchedQueue,
 } from "./types";
 
 /**
@@ -96,4 +98,52 @@ export async function createReport({
     return { ok: false, status: response.status, retryAfter: Number.isFinite(retry) && retry > 0 ? retry : null };
   }
   return { ok: true, report: (await response.json()) as ScoutingReport };
+}
+
+// ---------- Operator: identity review queue (FastAPI checks the operator role) ----------
+
+/** Open unmatched records, newest first, optionally for one source. */
+export function getUnmatchedQueue(source?: string): Promise<UnmatchedQueue> {
+  const q = source ? `?${new URLSearchParams({ source })}` : "";
+  return authGet<UnmatchedQueue>(`/operator/unmatched${q}`);
+}
+
+/** Match decisions, newest first, superseded ones included. */
+export async function getMatchDecisions(source?: string): Promise<MatchDecision[]> {
+  const q = source ? `?${new URLSearchParams({ source })}` : "";
+  return (await authGet<{ items: MatchDecision[] }>(`/operator/match-decisions${q}`)).items;
+}
+
+export type ResolveAction = "link" | "reject-candidates" | "out-of-scope";
+
+export type ResolveResult =
+  | { ok: true; decisions: MatchDecision[] }
+  | { ok: false; status: number; detail: string | null };
+
+/**
+ * Record an operator's decision on one unmatched record. Only the record id,
+ * a candidate key and a reason are sent; FastAPI reads the ids it writes
+ * from the stored record and checks the key is one of its candidates.
+ */
+export async function resolveUnmatched(
+  recordId: number,
+  action: ResolveAction,
+  body: { reason: string; candidate_key?: string },
+): Promise<ResolveResult> {
+  const response = await fetch(`${API_URL}/operator/unmatched/${recordId}/${action}`, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      authorization: `Bearer ${await apiToken()}`,
+    },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const json = await response.json().catch(() => null);
+    const detail = typeof json?.detail === "string" ? json.detail : null;
+    return { ok: false, status: response.status, detail };
+  }
+  return { ok: true, decisions: ((await response.json()) as { items: MatchDecision[] }).items };
 }

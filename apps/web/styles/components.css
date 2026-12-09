@@ -76,6 +76,9 @@
   /* Filters/shortlist sidebar + main content; stacks below 64rem. */
   .layout-sidebar {
     display: grid;
+    /* minmax(0, …) so a wide table scrolls inside .table-scroll instead of
+       stretching the column (and the page) past the screen. */
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--gutter);
   }
   @media (min-width: 64rem) {

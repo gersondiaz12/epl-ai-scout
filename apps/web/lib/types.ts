@@ -474,3 +474,60 @@ export type SavedReport = {
   as_of: string;
   generated_at: string;
 };
+
+// ---------- Operator: identity review queue (mirrors app/schemas.py) ----------
+
+/** A possible counterpart the matcher considered, as it stored it. */
+export type UnmatchedCandidate = {
+  key: string;
+  player_id: number | null;
+  name: string | null;
+  birth_date: string | null;
+  club: string | null;
+  score: number | null;
+  stage: string | null;
+  failed_on: string | null;
+  claimed_by: string[] | null;
+};
+
+export type MatchDecision = {
+  id: number;
+  source: string;
+  decision: "link" | "reject" | "no_match";
+  external_id: string | null;
+  player_id: number | null;
+  player_name: string | null;
+  reason: string;
+  /** "operator:<user id>" from the console, a name from the CLI. */
+  decided_by: string;
+  decided_at: string;
+  active: boolean;
+  /** A withdrawal note from `resolve undo`: records who withdrew `withdraws` and why. */
+  withdrawal: boolean;
+  withdraws: number | null;
+};
+
+export type UnmatchedRecord = {
+  id: number;
+  source: string;
+  dataset: string;
+  side: "source_record" | "our_player";
+  external_id: string | null;
+  player_id: number | null;
+  name: string;
+  birth_date: string | null;
+  club_name: string | null;
+  reason: string;
+  candidates: UnmatchedCandidate[];
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  decisions: MatchDecision[];
+};
+
+export type UnmatchedQueue = {
+  sources: { source: string; open: number }[];
+  source: string | null;
+  items: UnmatchedRecord[];
+  total: number;
+  limit: number;
+};
