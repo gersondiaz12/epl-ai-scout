@@ -1,6 +1,33 @@
 import { citationsByField, citeReport, factId, type Piece } from "@/lib/report-citations";
 import { type FactGroup, type FactRow, groupFacts } from "@/lib/report-facts";
-import type { ReportFacts, ReportDraft } from "@/lib/types";
+import { formatDate } from "@/lib/format";
+import type { ReportFacts, ReportDraft, ScoutingReport } from "@/lib/types";
+
+/** Where a validated report came from: the check, ranking, rules and model. */
+export function ReportMeta({ report }: { report: ScoutingReport }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="cluster text-xs text-fg-muted [--cluster-gap:0.5rem]">
+        <span className="tag">Numbers checked</span>
+        <span>Ranking of {formatDate(report.as_of)}</span>
+        <span aria-hidden="true">·</span>
+        <span>
+          Rules version <code className="font-mono">{report.config_version}</code>
+        </span>
+        <span aria-hidden="true">·</span>
+        <span>
+          Written by {report.model_served} on {formatDate(report.generated_at)}
+        </span>
+      </p>
+      <p className="max-w-prose text-sm text-fg-muted">
+        The ranking engine decided this player&apos;s place and scores; Claude only explains
+        them. Before this report was shown, every number in it was checked against the figures
+        under Sources (written as a correctly rounded value of one of them, about the right
+        player). Select a number to see its source.
+      </p>
+    </div>
+  );
+}
 
 /**
  * A validated scouting report beside the figures it was written from. Every

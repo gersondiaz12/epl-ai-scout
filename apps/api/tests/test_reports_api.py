@@ -525,3 +525,54 @@ def test_an_unvalidated_draft_is_never_served(api, league, session_factory):  # 
     out = r.json()
     assert (out["status"], out["reason"], out["report"]) == ("unavailable", "unvalidated", None)
     assert "12 goals" not in r.text
+
+
+# ---------- A scout's own history ----------
+
+
+def mine(api, user="user-a"):  # noqa: F811
+    return api.get("/reports/mine", headers=bearer(token(sub=user)))
+
+
+def test_history_lists_only_the_signed_in_scouts_generations(api, league, use_writer):  # noqa: F811
+    use_writer(FakeWriter(invented, invented, grounded))
+    ask(api, league["Forward"], user="user-a")  # two rejected drafts: unavailable
+    ask(api, league["Forward"], user="user-b")  # user-b's generation passes
+
+    a = mine(api, "user-a").json()
+    assert a["total"] == 1
+    [item] = a["items"]
+    assert item["subject"]["player_id"] == league["Forward"]
+    assert (item["subject"]["club_slug"], item["subject"]["slot"]) == ("arsenal", "ST")
+    assert item["subject"]["need_label"] == "Striker"
+    assert (item["validation_status"], item["attempts"], item["report_id"]) == ("rejected", 2, None)
+
+    b = mine(api, "user-b").json()
+    [item] = b["items"]
+    assert (item["validation_status"], item["attempts"]) == ("passed", 1)
+    assert item["report_id"] is not None
+    # Nothing from a draft is listed.
+    assert "goals" not in mine(api, "user-a").text
+
+    assert mine(api, "user-c").json() == {"items": [], "total": 0, "limit": 100}
+
+
+def test_a_stored_report_opens_only_for_its_author(api, league, use_writer):  # noqa: F811
+    use_writer(FakeWriter(grounded))
+    ask(api, league["Forward"], user="user-a")
+    [item] = mine(api, "user-a").json()["items"]
+    rid = item["report_id"]
+
+    r = api.get(f"/reports/{rid}", headers=bearer(token(sub="user-a"))).json()
+    assert (r["status"], r["validated"], r["report_id"]) == ("ready", True, rid)
+    assert r["subject"]["player_id"] == league["Forward"]
+    assert r["report"]["headline"].startswith("Ranked #")
+
+    # Another scout (who could still read it through the lookup for that need)
+    # can't open it from history, and gets the same answer as a missing report.
+    other = api.get(f"/reports/{rid}", headers=bearer(token(sub="user-b")))
+    missing = api.get("/reports/999999", headers=bearer(token(sub="user-a")))
+    assert other.status_code == missing.status_code == 404
+    assert other.json() == missing.json()
+    assert api.get(f"/reports/{rid}").status_code == 401
+    assert api.get("/reports/mine").status_code == 401

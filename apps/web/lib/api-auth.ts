@@ -1,7 +1,7 @@
 import "server-only";
 import { headers } from "next/headers";
 import { auth } from "./auth";
-import type { OperatorStatus, ScoutingReport } from "./types";
+import type { OperatorStatus, ReportHistory, ScoutingReport, StoredReport } from "./types";
 
 /**
  * Calls to FastAPI's protected routes, as the signed-in user. Each request
@@ -44,6 +44,16 @@ export type ReportSubject = { playerId: number; clubSlug: string; slot: string }
 export function lookupReport({ playerId, clubSlug, slot }: ReportSubject): Promise<ScoutingReport> {
   const q = new URLSearchParams({ player_id: String(playerId), club_slug: clubSlug, slot });
   return authGet<ScoutingReport>(`/reports/lookup?${q}`);
+}
+
+/** The signed-in scout's own report generations, newest first. */
+export function getMyReports(): Promise<ReportHistory> {
+  return authGet<ReportHistory>("/reports/mine");
+}
+
+/** One of the signed-in scout's own validated reports; 404 for anyone else's. */
+export function getMyReport(id: number): Promise<StoredReport> {
+  return authGet<StoredReport>(`/reports/${id}`);
 }
 
 export type CreateReportResult =

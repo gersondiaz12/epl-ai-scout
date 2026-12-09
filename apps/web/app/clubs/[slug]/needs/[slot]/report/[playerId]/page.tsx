@@ -4,11 +4,10 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { GenerateReport } from "@/components/generate-report";
 import { PageLoading } from "@/components/page-loading";
-import { ScoutingReportView } from "@/components/scouting-report";
+import { ReportMeta, ScoutingReportView } from "@/components/scouting-report";
 import { SiteHeader } from "@/components/site-header";
 import { getClubTargets, getPlayer } from "@/lib/api";
 import { ApiAuthError, lookupReport } from "@/lib/api-auth";
-import { formatDate } from "@/lib/format";
 import { requireUser } from "@/lib/session";
 import { SLOTS } from "@/lib/types";
 
@@ -82,26 +81,7 @@ async function ReportContent({ params }: Pick<Props, "params">) {
 
           {report.status === "ready" && report.validated && report.report && report.facts ? (
             <>
-              <div className="flex flex-col gap-2">
-                <p className="cluster text-xs text-fg-muted [--cluster-gap:0.5rem]">
-                  <span className="tag">Numbers checked</span>
-                  <span>Ranking of {formatDate(report.as_of)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    Rules version <code className="font-mono">{report.config_version}</code>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    Written by {report.model_served} on {formatDate(report.generated_at)}
-                  </span>
-                </p>
-                <p className="max-w-prose text-sm text-fg-muted">
-                  The ranking engine decided this player&apos;s place and scores; Claude only
-                  explains them. Before this report was shown, every number in it was checked
-                  against the figures under Sources (written as a correctly rounded value of one of
-                  them, about the right player). Select a number to see its source.
-                </p>
-              </div>
+              <ReportMeta report={report} />
               <ScoutingReportView draft={report.report} facts={report.facts} />
             </>
           ) : (

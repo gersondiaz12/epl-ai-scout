@@ -30,13 +30,21 @@ from sqlalchemy.orm import Session
 
 from app.auth import Principal
 from app.config import settings
-from app.engines.config import SLOTS
+from app.engines.config import SLOT_LABELS, SLOTS
 from app.engines.inputs import read_league
 from app.engines.targets import club_targets
-from app.models import ReportAttempt, ReportRejectedClaim, ScoutingReport
+from app.models import Club, Player, ReportAttempt, ReportRejectedClaim, ScoutingReport
 from app.reports.claude import PROMPT_VERSION, ReportWriter, WriterResult
 from app.reports.facts import build_facts, facts_hash
-from app.reports.schemas import SCHEMA_VERSION, ReportDraft, ReportOut
+from app.reports.schemas import (
+    SCHEMA_VERSION,
+    ReportDraft,
+    ReportHistory,
+    ReportHistoryItem,
+    ReportOut,
+    StoredReportOut,
+)
+from app.reports.schemas import Subject as SubjectOut
 from app.reports.validate import Failure, feedback, validate
 from app.routers.clubs import current_club
 
@@ -383,3 +391,99 @@ def lookup(session: Session, writer_model: str, s: Subject) -> ReportOut:
         last.validation_status, last.validation_status
     )
     return ReportOut(status="unavailable", reason=reason, **common, **stored)
+
+
+# ---------- A scout's own history ----------
+
+HISTORY_LIMIT = 100
+
+
+def _subject_out(player: Player, club: Club, slot: str) -> SubjectOut:
+    return SubjectOut(
+        player_id=player.id,
+        player_name=player.name,
+        club_slug=club.slug,
+        club_name=club.name,
+        slot=slot,
+        need_label=SLOT_LABELS.get(slot, slot),
+    )
+
+
+def history(session: Session, user_sub: str, limit: int = HISTORY_LIMIT) -> ReportHistory:
+    """The generations this user started, newest first. Only rows whose
+    user_sub is the caller's are read, so another scout's work never appears."""
+    mine = ReportAttempt.user_sub == user_sub
+    total = session.scalar(
+        select(func.count(func.distinct(ReportAttempt.generation_id))).where(mine)
+    )
+    newest = (
+        select(ReportAttempt.generation_id, func.max(ReportAttempt.id).label("last_id"))
+        .where(mine)
+        .group_by(ReportAttempt.generation_id)
+        .order_by(func.max(ReportAttempt.id).desc())
+        .limit(limit)
+        .subquery()
+    )
+    attempts = session.scalars(
+        select(ReportAttempt)
+        .join(newest, newest.c.generation_id == ReportAttempt.generation_id)
+        .where(mine)
+        .order_by(newest.c.last_id.desc(), ReportAttempt.attempt_number)
+    ).all()
+    by_gen: dict[str, list[ReportAttempt]] = {}
+    for a in attempts:
+        by_gen.setdefault(a.generation_id, []).append(a)
+    last_ids = [g[-1].id for g in by_gen.values()]
+    reports = dict(
+        session.execute(
+            select(ScoutingReport.attempt_id, ScoutingReport.id).where(
+                ScoutingReport.attempt_id.in_(last_ids)
+            )
+        ).all()
+    )
+    players = {
+        p.id: p
+        for p in session.scalars(
+            select(Player).where(Player.id.in_({a.player_id for a in attempts}))
+        )
+    }
+    clubs = {
+        c.id: c
+        for c in session.scalars(select(Club).where(Club.id.in_({a.club_id for a in attempts})))
+    }
+    items = []
+    for gen_id, group in by_gen.items():
+        first, last = group[0], group[-1]
+        items.append(
+            ReportHistoryItem(
+                generation_id=gen_id,
+                subject=_subject_out(players[last.player_id], clubs[last.club_id], last.slot),
+                started_at=first.created_at,
+                finished_at=last.created_at,
+                attempts=len(group),
+                validation_status=last.validation_status,
+                report_id=reports.get(last.id) if last.validation_status == "passed" else None,
+                as_of=last.as_of,
+            )
+        )
+    return ReportHistory(items=items, total=total or 0, limit=limit)
+
+
+def own_report(session: Session, user_sub: str, report_id: int) -> StoredReportOut:
+    """A stored, validated report, only for the scout whose generation wrote
+    it. Anyone else gets the same 404 as a report that doesn't exist."""
+    row = session.execute(
+        select(ScoutingReport, Player, Club)
+        .join(ReportAttempt, ReportAttempt.id == ScoutingReport.attempt_id)
+        .join(Player, Player.id == ScoutingReport.player_id)
+        .join(Club, Club.id == ScoutingReport.club_id)
+        .where(ScoutingReport.id == report_id, ReportAttempt.user_sub == user_sub)
+    ).first()
+    if row is None:
+        raise HTTPException(404, "Report not found.")
+    r, player, club = row
+    return StoredReportOut(
+        **ready(r, cached=True).model_dump(),
+        report_id=r.id,
+        subject=_subject_out(player, club, r.slot),
+    )

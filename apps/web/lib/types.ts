@@ -439,3 +439,30 @@ export type ScoutingReport = {
   as_of: string | null;
   generated_at: string | null;
 };
+
+/** Who and what a stored report or generation is about. Mirrors reports.schemas.Subject. */
+export type ReportSubjectInfo = {
+  player_id: number;
+  player_name: string;
+  club_slug: string;
+  club_name: string;
+  slot: string;
+  need_label: string;
+};
+
+/** One of the signed-in scout's own validated reports (GET /reports/{id}). */
+export type StoredReport = ScoutingReport & { report_id: number; subject: ReportSubjectInfo };
+
+/** One generation the signed-in scout started; never carries draft text. */
+export type ReportHistoryItem = {
+  generation_id: string;
+  subject: ReportSubjectInfo;
+  started_at: string;
+  finished_at: string;
+  attempts: number;
+  validation_status: string;
+  report_id: number | null;
+  as_of: string;
+};
+
+export type ReportHistory = { items: ReportHistoryItem[]; total: number; limit: number };

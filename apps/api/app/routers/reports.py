@@ -2,13 +2,14 @@
 
 POST /reports returns the validated report for this player, need and data
 version, or generates one; GET /reports/lookup only reads, never calls Claude.
-A report is returned only after every number in it passed the grounding
+GET /reports/mine and GET /reports/{id} read only the caller's own
+generations and reports. A report is returned only after every number in it passed the grounding
 validator (app.reports.validate); otherwise the answer is "unavailable".
 """
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.orm import Session
 
 from app.auth import CurrentUser
@@ -16,7 +17,7 @@ from app.config import settings
 from app.db import get_session
 from app.reports import service
 from app.reports.claude import ReportWriter, get_report_writer
-from app.reports.schemas import ReportOut, ReportRequest
+from app.reports.schemas import ReportHistory, ReportOut, ReportRequest, StoredReportOut
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -43,3 +44,15 @@ def lookup_report(
 ) -> ReportOut:
     s = service.subject(session, club_slug, slot, player_id)
     return service.lookup(session, writer.model if writer else settings.report_model, s)
+
+
+@router.get("/mine")
+def my_reports(user: CurrentUser, session: SessionDep) -> ReportHistory:
+    return service.history(session, user.sub)
+
+
+@router.get("/{report_id}")
+def my_report(
+    user: CurrentUser, session: SessionDep, report_id: Annotated[int, Path(gt=0)]
+) -> StoredReportOut:
+    return service.own_report(session, user.sub, report_id)

@@ -32,3 +32,18 @@ export type ReportProgress = {
   attempt_number: number | null;
   attempted_at: string | null;
 };
+
+/** Short labels for a generation's stored validation status, for the history list. */
+export const VALIDATION_LABELS: Record<string, string> = {
+  passed: "Numbers checked",
+  rejected: "Failed number check",
+  refused: "Declined",
+  truncated: "Cut short",
+  unparseable: "Wrong format",
+  api_error: "Service busy",
+  unvalidated: "Not checked",
+};
+
+export function validationLabel(status: string): string {
+  return VALIDATION_LABELS[status] ?? status;
+}

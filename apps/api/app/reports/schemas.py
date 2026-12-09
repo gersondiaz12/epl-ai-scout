@@ -75,3 +75,42 @@ class ReportOut(BaseModel):
     config_version: str | None = None
     as_of: date | None = None
     generated_at: datetime | None = None
+
+
+class Subject(BaseModel):
+    """Who and what a stored report or generation is about."""
+
+    player_id: int
+    player_name: str
+    club_slug: str
+    club_name: str
+    slot: str
+    need_label: str  # e.g. "Right-back"
+
+
+class StoredReportOut(ReportOut):
+    """One of the signed-in scout's own validated reports, as stored."""
+
+    report_id: int
+    subject: Subject
+
+
+class ReportHistoryItem(BaseModel):
+    """One generation the signed-in scout started: its attempts (one or two)
+    and the stored validation status of the last one. `report_id` is set only
+    when that status is "passed"; nothing from a draft is ever included."""
+
+    generation_id: str
+    subject: Subject
+    started_at: datetime
+    finished_at: datetime
+    attempts: int
+    validation_status: str
+    report_id: int | None
+    as_of: date  # the ranking date the generation used
+
+
+class ReportHistory(BaseModel):
+    items: list[ReportHistoryItem]
+    total: int  # generations by this scout; items holds the newest `limit`
+    limit: int
